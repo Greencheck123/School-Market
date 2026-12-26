@@ -315,6 +315,21 @@ async def create_listing(payload: ListingCreate, user: dict[str, Any] = Depends(
             ),
         )
         db.commit()
+        bot = getattr(app.state, "bot", None)
+        if bot:
+            from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            mod_markup = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Открыть на проверку", callback_data=f"mod:open:{cursor.lastrowid}")
+            ]])
+            for moderator_id in MODERATOR_IDS:
+                try:
+                    await bot.send_message(
+                        moderator_id,
+                        f"🆕 Новое объявление #{cursor.lastrowid}: {payload.title} · {payload.amount} {payload.asset}",
+                        reply_markup=mod_markup,
+                    )
+                except Exception:
+                    pass
         return {"id": cursor.lastrowid, "status": "pending", "message": "Отправлено на проверку модераторам."}
     finally:
         db.close()
@@ -402,6 +417,20 @@ async def create_order(payload: OrderCreate, user: dict[str, Any] = Depends(curr
         )
         order_id = cursor.lastrowid
         db.commit()
+        bot = getattr(app.state, "bot", None)
+        if bot:
+            from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            other_id = seller_id if user["id"] == buyer_id else buyer_id
+            try:
+                await bot.send_message(
+                    other_id,
+                    f"📦 Новый запрос по объявлению «{listing['title']}». Заказ #{order_id}. Откройте SchoolMarket для продолжения.",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="Открыть заказ", callback_data=f"order:view:{order_id}")
+                    ]]),
+                )
+            except Exception:
+                pass
         return {"id": order_id, "status": "in_progress", "buyer_id": buyer_id, "seller_id": seller_id}
     except HTTPException:
         raise
@@ -470,6 +499,13 @@ async def post_message(
             (order_id, user["id"], body),
         )
         db.commit()
+        recipient = order["seller_id"] if user["id"] == order["buyer_id"] else order["buyer_id"]
+        bot = getattr(app.state, "bot", None)
+        if bot:
+            try:
+                await bot.send_message(recipient, f"💬 Новое сообщение в заказе #{order_id} из Mini App:\\n{body[:800]}")
+            except Exception:
+                pass
         return {"id": cursor.lastrowid, "sender_id": user["id"], "body": body, "source": "miniapp"}
     finally:
         db.close()
@@ -484,30 +520,113 @@ async def order_action(
     db = connect_db()
     try:
         order = check_order_access(db, order_id, user)
-        if user["id"] not in (order["buyer_id"], order["seller_id"]):
+        uid = user["id"]
+        participant = uid in (order["buyer_id"], order["seller_id"])
+        if not participant:
             raise HTTPException(403, "Only order participants can change this order.")
-        if action == "ready" and user["id"] == order["seller_id"] and order["status"] == "in_progress":
-            db.execute("UPDATE orders SET status='awaiting_review', updated_at=? WHERE id=?", (int(time.time()), order_id))
-        elif action == "complete" and user["id"] == order["buyer_id"] and order["status"] == "awaiting_review":
-            db.execute("UPDATE orders SET status='completed', updated_at=? WHERE id=?", (int(time.time()), order_id))
-        elif action == "cancel" and order["status"] == "in_progress":
-            db.execute("UPDATE orders SET status='cancelled', updated_at=? WHERE id=?", (int(time.time()), order_id))
-            if order["kind"] == "task":
-                db.execute("UPDATE listings SET status='approved' WHERE id=? AND status='in_progress'", (order["listing_id"],))
-        elif action == "hide" and order["status"] in ("completed", "cancelled"):
-            db.execute("INSERT OR IGNORE INTO hidden_orders(order_id, user_id, hidden_at) VALUES(?,?,?)", (order_id, user["id"], int(time.time())))
-        elif action == "pay-demo":
-            listing = db.execute("SELECT asset, amount_atomic FROM listings WHERE id=?", (order["listing_id"],)).fetchone()
+        ledger = wallet_for(db)
+
+        if action == "pay-demo":
+            if uid != order["buyer_id"] or order["status"] != "in_progress":
+                raise HTTPException(409, "This order cannot be paid in its current state.")
+            if order["payment_status"] == "demo_escrow":
+                return {"status": "already_paid_demo"}
+            listing = db.execute(
+                "SELECT asset, amount_atomic FROM listings WHERE id=?",
+                (order["listing_id"],),
+            ).fetchone()
+            if not listing or int(listing["amount_atomic"] or 0) <= 0:
+                raise HTTPException(400, "Listing has no valid crypto price.")
             try:
-                wallet_for(db).hold_for_order(order_id, order["buyer_id"], order["seller_id"], listing["asset"], from_atomic(listing["asset"], int(listing["amount_atomic"])))
+                ledger.hold_for_order(
+                    order_id,
+                    order["buyer_id"],
+                    order["seller_id"],
+                    listing["asset"],
+                    from_atomic(listing["asset"], int(listing["amount_atomic"])),
+                )
             except WalletError as exc:
-                db.rollback()
                 raise HTTPException(400, str(exc))
-            db.execute("UPDATE orders SET payment_status='demo_escrow', updated_at=? WHERE id=?", (int(time.time()), order_id))
+            db.execute(
+                "UPDATE orders SET payment_status='demo_escrow', updated_at=? WHERE id=?",
+                (int(time.time()), order_id),
+            )
+
+        elif action == "ready":
+            if uid != order["seller_id"] or order["status"] != "in_progress":
+                raise HTTPException(409, "Only the assigned seller can submit this order.")
+            if order["payment_status"] != "demo_escrow":
+                raise HTTPException(409, "Buyer must reserve demo balance before work can be submitted.")
+            db.execute(
+                "UPDATE orders SET status='awaiting_review', updated_at=? WHERE id=?",
+                (int(time.time()), order_id),
+            )
+
+        elif action == "complete":
+            if uid != order["buyer_id"] or order["status"] != "awaiting_review":
+                raise HTTPException(409, "Only the buyer can approve a submitted order.")
+            if order["payment_status"] != "demo_escrow":
+                raise HTTPException(409, "There is no reserved demo balance for this order.")
+            try:
+                ledger.settle_order(order_id)
+            except WalletError as exc:
+                raise HTTPException(400, str(exc))
+            db.execute(
+                "UPDATE orders SET status='completed', payment_status='demo_settled', updated_at=? WHERE id=?",
+                (int(time.time()), order_id),
+            )
+            if order["kind"] == "task":
+                db.execute("UPDATE listings SET status='completed' WHERE id=?", (order["listing_id"],))
+
+        elif action == "cancel":
+            if order["status"] not in ("in_progress", "awaiting_review"):
+                raise HTTPException(409, "This order can no longer be cancelled.")
+            hold = db.execute(
+                "SELECT status FROM wallet_order_holds WHERE order_id=?",
+                (order_id,),
+            ).fetchone()
+            if hold and hold["status"] == "held":
+                try:
+                    ledger.refund_order(order_id)
+                except WalletError as exc:
+                    raise HTTPException(400, str(exc))
+                db.execute(
+                    "UPDATE orders SET payment_status='demo_refunded' WHERE id=?",
+                    (order_id,),
+                )
+            db.execute(
+                "UPDATE orders SET status='cancelled', updated_at=? WHERE id=?",
+                (int(time.time()), order_id),
+            )
+            if order["kind"] == "task":
+                db.execute(
+                    "UPDATE listings SET status='approved' WHERE id=? AND status='in_progress'",
+                    (order["listing_id"],),
+                )
+
+        elif action == "hide":
+            if order["status"] not in ("completed", "cancelled"):
+                raise HTTPException(409, "Only completed or cancelled orders can be hidden.")
+            db.execute(
+                "INSERT OR IGNORE INTO hidden_orders(order_id, user_id, hidden_at) VALUES(?,?,?)",
+                (order_id, uid, int(time.time())),
+            )
+
         else:
-            raise HTTPException(409, "This action is not available for the current order state.")
+            raise HTTPException(404, "Unknown order action.")
+
         db.commit()
+        bot = getattr(app.state, "bot", None)
+        if bot and action in {"pay-demo", "ready", "complete", "cancel"}:
+            other_id = order["seller_id"] if uid == order["buyer_id"] else order["buyer_id"]
+            try:
+                await bot.send_message(other_id, f"📦 Изменился статус заказа #{order_id}: {action}. Откройте SchoolMarket.")
+            except Exception:
+                pass
         return {"status": "ok", "action": action}
+    except HTTPException:
+        db.rollback()
+        raise
     finally:
         db.close()
 
@@ -618,6 +737,24 @@ async def review_listing(
         if result.rowcount != 1:
             raise HTTPException(404, "Listing not found or already processed.")
         return {"status": status}
+    finally:
+        db.close()
+
+
+@app.post("/api/mod/withdrawals/{withdrawal_id}/reject")
+async def reject_withdrawal(
+    withdrawal_id: int,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    if not is_mod(user["id"]):
+        raise HTTPException(403, "Moderator access required.")
+    db = connect_db()
+    try:
+        try:
+            wallet_for(db).reject_withdrawal(withdrawal_id, user["id"])
+        except WalletError as exc:
+            raise HTTPException(400, str(exc))
+        return {"status": "rejected"}
     finally:
         db.close()
 
