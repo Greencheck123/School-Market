@@ -501,8 +501,12 @@
       (me.is_moderator ? button("Панель модератора", "moderation", "primary block") : "");
   }
   async function renderModeration() {
-    const data = await api("/api/mod/queue");
-    root.innerHTML = header("Модерация", "Проверь новые объявления до публикации.") +
+    const [data, withdrawals] = await Promise.all([
+      api("/api/mod/queue"),
+      api("/api/mod/withdrawals")
+    ]);
+    root.innerHTML = header("Модерация", "Объявления и тестовые заявки на вывод.") +
+      '<div class="section-head"><h2>Объявления на проверке</h2><span class="tag">' + data.items.length + '</span></div>' +
       (data.items.length ? data.items.map(item =>
         '<div class="card"><div class="card-top"><div class="listing-title">' + esc(item.title) + '</div><span class="price">' + esc(item.price) + '</span></div>' +
         '<p class="listing-desc" style="-webkit-line-clamp:unset">' + esc(item.description) + '</p>' +
@@ -510,7 +514,13 @@
         '<div class="actions">' + button("Одобрить", "review:approve:" + item.id, "success") +
         button("Отклонить", "review:reject:" + item.id, "danger") +
         button("Удалить", "review:delete:" + item.id, "secondary") + '</div></div>'
-      ).join("") : empty("Очередь объявлений пуста."));
+      ).join("") : empty("Очередь объявлений пуста.")) +
+      '<div class="section-head"><h2>Заявки на вывод (DEMO)</h2><span class="tag">' + withdrawals.items.length + '</span></div>' +
+      (withdrawals.items.length ? withdrawals.items.map(item =>
+        '<div class="card"><div class="listing-title">Заявка #' + item.id + ' · ' + esc(item.amount) + ' ' + esc(item.asset) + '</div>' +
+        '<p class="muted small">Пользователь ' + item.user_id + '</p><p class="muted small" style="overflow-wrap:anywhere">' + esc(item.destination) + '</p>' +
+        '<div class="actions">' + button("Отклонить и вернуть тестовый баланс", "reject-withdrawal:" + item.id, "danger") + '</div></div>'
+      ).join("") : empty("Ожидающих заявок нет."));
   }
   function renderBootError(message) {
     root.innerHTML = '<section class="hero"><div class="eyebrow">SchoolMarket</div><h2>Добро пожаловать!</h2>' +
@@ -518,6 +528,11 @@
       '<div class="notice warning">' + esc(message) + '</div>' +
       '<div class="card"><h3>Что нужно настроить</h3><p class="muted small">Разверни сервис из render.yaml, добавь BOT_TOKEN и ADMIN_IDS в переменные окружения. После запуска API экран автоматически подключится к серверу.</p></div>';
   }
+
+  document.querySelector(".bottom-nav").addEventListener("click", function (event) {
+    const nav = event.target.closest("[data-nav]");
+    if (nav) setView(nav.dataset.nav);
+  });
 
   root.addEventListener("click", async function (event) {
     const nav = event.target.closest("[data-nav]");
@@ -576,6 +591,11 @@
         const [,decision,id] = action.split(":");
         await api("/api/mod/listings/" + id + "/review", {method:"POST",body:JSON.stringify({action:decision})});
         toast("Объявление обработано."); return renderModeration();
+      }
+      if (action.startsWith("reject-withdrawal:")) {
+        const id = action.split(":")[1];
+        await api("/api/mod/withdrawals/" + id + "/reject", {method:"POST",body:"{}"});
+        toast("Заявка отклонена, демо-баланс возвращён."); return renderModeration();
       }
       if (action === "moderation") { state.view = "moderation"; return render(); }
       if (["market","tasks","orders","wallet","profile","my-listings"].includes(action)) { setView(action); return; }
