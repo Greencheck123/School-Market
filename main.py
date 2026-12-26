@@ -414,27 +414,40 @@ def listing_text(listing: sqlite3.Row) -> str:
 def listing_keyboard(listing: sqlite3.Row, viewer_id: int) -> InlineKeyboardMarkup:
     rows = []
     if listing["author_id"] != viewer_id:
-        label = "🛒 Купить / заказать" if listing["kind"] == "service" else "✋ Взять задание"
-        rows.append([btn(label, f"listing:take:{listing['id']}")])
+        label = "🛒 Заказать услугу" if listing["kind"] == "service" else "🙋 Откликнуться на задание"
+        rows.append([btn(label, f"listing:take:{listing['id']}", "success")])
     rows.extend([
-        [btn("🚩 Пожаловаться", f"listing:report:{listing['id']}")],
+        [btn("🚩 Пожаловаться", f"listing:report:{listing['id']}", "danger")],
         [btn("⬅️ Назад", f"browse:{listing['kind']}:0")],
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def order_keyboard(order: sqlite3.Row, user_id: int) -> InlineKeyboardMarkup:
-    rows = [[btn("💬 Открыть чат заказа", f"order:chat:{order['id']}")]]
+    rows = [[btn("💬 Открыть чат заказа", f"order:chat:{order['id']}", "primary")]]
     if user_id == order["seller_id"] and order["status"] == "in_progress":
         rows.append([btn("✅ Отправить на подтверждение", f"order:ready:{order['id']}")])
     if user_id == order["buyer_id"] and order["status"] == "awaiting_review":
         rows.append([btn("✅ Подтвердить выполнение", f"order:complete:{order['id']}")])
+    if user_id in (order["buyer_id"], order["seller_id"]) and order["status"] == "in_progress":
+        rows.append([btn("✖️ Отменить заказ", f"order:cancel:{order['id']}", "danger")])
     if user_id in (order["buyer_id"], order["seller_id"]) and order["status"] in ("in_progress", "awaiting_review"):
-        rows.append([btn("⚖️ Сообщить о проблеме", f"order:report:{order['id']}")])
+        rows.append([btn("⚖️ Сообщить о проблеме", f"order:report:{order['id']}", "danger")])
+    if user_id in (order["buyer_id"], order["seller_id"]) and order["status"] in ("completed", "cancelled"):
+        rows.append([btn("🗑 Убрать из моих заказов", f"order:hide:{order['id']}", "danger")])
     if is_moderator(user_id):
         joined = one("SELECT 1 FROM order_moderators WHERE order_id=? AND user_id=?", (order["id"], user_id))
         if not joined:
             rows.append([btn("🛡 Подключиться как модератор", f"order:join:{order['id']}")])
+    if WEBAPP_URL and user_id in (order["buyer_id"], order["seller_id"]):
+        listing = one("SELECT title, price_rub FROM listings WHERE id=?", (order["listing_id"],))
+        if listing and WEBAPP_URL.startswith("https://"):
+            query = urlencode({"order_id": order["id"], "amount": listing["price_rub"], "item": listing["title"]})
+            rows.append([InlineKeyboardButton(
+                text="💳 Посмотреть оплату (демо)",
+                web_app=WebAppInfo(url=f"{WEBAPP_URL}/?{query}"),
+                style="primary",
+            )])
     rows.append([btn("⬅️ Мои заказы", "orders:mine")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -445,6 +458,7 @@ def order_text(order: sqlite3.Row) -> str:
         "awaiting_review": "Ожидает подтверждения",
         "completed": "Завершён",
         "disputed": "Спор",
+        "cancelled": "Отменён",
     }
     return (
         f"📦 <b>Заказ #{order['id']}</b>\n\n"
@@ -790,17 +804,88 @@ async def listing_callback(callback: CallbackQuery, state: FSMContext) -> None:
 @router.callback_query(F.data == "orders:mine")
 async def my_orders(callback: CallbackQuery) -> None:
     rows = all_rows(
-        "SELECT * FROM orders WHERE buyer_id=? OR seller_id=? ORDER BY id DESC LIMIT 15",
-        (callback.from_user.id, callback.from_user.id),
+        """SELECT * FROM orders
+           WHERE (buyer_id=? OR seller_id=?)
+             AND id NOT IN (SELECT order_id FROM hidden_orders WHERE user_id=?)
+           ORDER BY id DESC LIMIT 15""",
+        (callback.from_user.id, callback.from_user.id, callback.from_user.id),
     )
     buttons = []
     for row in rows:
-        label = {"in_progress": "в работе", "awaiting_review": "проверка", "completed": "завершён", "disputed": "спор"}.get(row["status"], row["status"])
+        label = {"in_progress": "в работе", "awaiting_review": "проверка", "completed": "завершён", "disputed": "спор", "cancelled": "отменён"}.get(row["status"], row["status"])
         buttons.append([btn(f"Заказ #{row['id']} · {label}", f"order:view:{row['id']}")])
     buttons.append([btn("⬅️ Главное меню", "menu:home")])
     text = "📦 <b>Мои заказы</b>\n\nВыбери заказ:" if rows else "📦 <b>Мои заказы</b>\n\nУ тебя пока нет заказов."
     await callback.answer()
     await safe_edit(callback, text, InlineKeyboardMarkup(inline_keyboard=buttons))
+
+
+@router.callback_query(F.data == "my:listings")
+async def my_listings(callback: CallbackQuery) -> None:
+    uid = callback.from_user.id
+    rows = all_rows("SELECT * FROM listings WHERE author_id=? ORDER BY id DESC LIMIT 25", (uid,))
+    status_labels = {
+        "pending": "на проверке",
+        "approved": "опубликовано",
+        "in_progress": "в работе",
+        "completed": "завершено",
+        "rejected": "отклонено",
+        "deleted": "снято",
+    }
+    buttons = [
+        [btn(f"#{row['id']} · {row['title'][:22]} · {status_labels.get(row['status'], row['status'])}", f"mylisting:view:{row['id']}")]
+        for row in rows
+    ]
+    buttons.append([btn("➕ Создать услугу", "create:service", "success")])
+    buttons.append([btn("📝 Опубликовать задание", "create:task", "primary")])
+    buttons.append([btn("⬅️ Главное меню", "menu:home")])
+    text = "🗂 <b>Мои объявления</b>\n\nВыбери объявление для просмотра и управления:" if rows else "🗂 <b>Мои объявления</b>\n\nТы пока ничего не публиковал."
+    await callback.answer()
+    await safe_edit(callback, text, InlineKeyboardMarkup(inline_keyboard=buttons))
+
+
+@router.callback_query(F.data.startswith("mylisting:"))
+async def my_listing_detail(callback: CallbackQuery) -> None:
+    _, action, value = callback.data.split(":")
+    listing_id = int(value)
+    listing = one("SELECT * FROM listings WHERE id=? AND author_id=?", (listing_id, callback.from_user.id))
+    if not listing:
+        await callback.answer("Объявление не найдено или принадлежит другому пользователю.", show_alert=True)
+        return
+    if action == "view":
+        status_labels = {
+            "pending": "На проверке",
+            "approved": "Опубликовано",
+            "in_progress": "В работе",
+            "completed": "Завершено",
+            "rejected": "Отклонено",
+            "deleted": "Снято с публикации",
+        }
+        buttons = []
+        if listing["status"] in ("pending", "approved", "in_progress"):
+            buttons.append([btn("🗑 Снять объявление", f"mylisting:delete:{listing_id}", "danger")])
+        buttons.append([btn("⬅️ Мои объявления", "my:listings")])
+        await callback.answer()
+        await safe_edit(
+            callback,
+            f"🗂 <b>Моё объявление #{listing_id}</b>\n\n{listing_text(listing)}\n\n"
+            f"<b>Статус:</b> {status_labels.get(listing['status'], listing['status'])}\n"
+            "Снятие объявления убирает его из каталога, но не удаляет историю уже созданных заказов.",
+            InlineKeyboardMarkup(inline_keyboard=buttons),
+        )
+    elif action == "delete":
+        if listing["status"] not in ("pending", "approved", "in_progress"):
+            await callback.answer("Это объявление уже нельзя снять.", show_alert=True)
+            return
+        execute("UPDATE listings SET status='deleted' WHERE id=? AND author_id=?", (listing_id, callback.from_user.id))
+        await callback.answer("Объявление снято с публикации.")
+        await safe_edit(
+            callback,
+            f"🗑 Объявление #{listing_id} снято с публикации. История заказов сохранена.",
+            InlineKeyboardMarkup(inline_keyboard=[[btn("🗂 Мои объявления", "my:listings")]]),
+        )
+    else:
+        await callback.answer("Неизвестное действие.", show_alert=True)
 
 
 @router.callback_query(F.data == "profile")
@@ -872,6 +957,29 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
             except TelegramBadRequest:
                 continue
         await callback.message.answer(order_text(order), reply_markup=order_keyboard(order, uid))
+    elif action == "cancel":
+        if not participant or order["status"] != "in_progress":
+            await callback.answer("Этот заказ нельзя отменить на текущем этапе.", show_alert=True)
+            return
+        execute("UPDATE orders SET status='cancelled', updated_at=? WHERE id=? AND status='in_progress'", (now(), order_id))
+        if order["kind"] == "task":
+            execute("UPDATE listings SET status='approved' WHERE id=? AND status='in_progress'", (order["listing_id"],))
+        audit(uid, "cancel_order", "order", order_id)
+        await callback.answer("Заказ отменён.")
+        for person_id in (order["buyer_id"], order["seller_id"]):
+            try:
+                await bot.send_message(person_id, f"✖️ Заказ #{order_id} отменён участником сделки. В этой версии платежи не подключены.")
+            except (TelegramBadRequest, TelegramForbiddenError):
+                pass
+        updated_order = one("SELECT * FROM orders WHERE id=?", (order_id,))
+        await safe_edit(callback, order_text(updated_order), order_keyboard(updated_order, uid))
+    elif action == "hide":
+        if not participant or order["status"] not in ("completed", "cancelled"):
+            await callback.answer("Скрыть можно только завершённый или отменённый заказ.", show_alert=True)
+            return
+        execute("INSERT OR IGNORE INTO hidden_orders(order_id, user_id, hidden_at) VALUES(?,?,?)", (order_id, uid, now()))
+        await callback.answer("Заказ скрыт из твоего списка.")
+        await safe_edit(callback, "🗑 Заказ скрыт из твоего списка. История сделки сохранена.", InlineKeyboardMarkup(inline_keyboard=[[btn("📦 Мои заказы", "orders:mine")]]))
     elif action == "ready":
         if uid != order["seller_id"] or order["status"] != "in_progress":
             await callback.answer("Это действие сейчас недоступно.", show_alert=True)
