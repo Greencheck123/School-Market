@@ -31,6 +31,8 @@ from aiogram.types import (
 )
 from dotenv import load_dotenv
 
+from wallet_ledger import WalletError, WalletLedger, from_atomic, to_atomic
+
 load_dotenv(dotenv_path=Path(__file__).resolve().with_name(".env"), override=True)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -84,6 +86,10 @@ def esc(value: Any) -> str:
 
 def rubles(value: int) -> str:
     return f"{int(value):,}".replace(",", " ") + " ₽"
+
+
+def crypto_money(asset: str, amount_atomic: int) -> str:
+    return f"{from_atomic(asset, int(amount_atomic))} {asset.upper()}"
 
 
 def user_name(user_id: int) -> str:
@@ -199,6 +205,32 @@ def init_db() -> None:
     )
     db.commit()
 
+    listing_columns = {row["name"] for row in db.execute("PRAGMA table_info(listings)").fetchall()}
+    if "asset" not in listing_columns:
+        db.execute("ALTER TABLE listings ADD COLUMN asset TEXT NOT NULL DEFAULT 'TON'")
+    if "amount_atomic" not in listing_columns:
+        db.execute("ALTER TABLE listings ADD COLUMN amount_atomic INTEGER NOT NULL DEFAULT 0")
+    db.execute(
+        "UPDATE listings SET status='needs_reprice' "
+        "WHERE amount_atomic=0 AND price_rub>0 AND status IN ('approved','pending')"
+    )
+    db.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS app_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL,
+            sender_id INTEGER NOT NULL,
+            body TEXT NOT NULL DEFAULT '',
+            message_type TEXT NOT NULL DEFAULT 'text',
+            source TEXT NOT NULL DEFAULT 'telegram',
+            created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        );
+        CREATE INDEX IF NOT EXISTS idx_app_messages_order ON app_messages(order_id, id);
+        """
+    )
+    WalletLedger(db).init_schema()
+    db.commit()
+
 
 class ListingForm(StatesGroup):
     title = State()
@@ -220,6 +252,11 @@ class OrderChat(StatesGroup):
     active = State()
 
 
+class WithdrawalForm(StatesGroup):
+    amount = State()
+    destination = State()
+
+
 def btn(label: str, data: str, style: str | None = None) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=label, callback_data=data, style=style)
 
@@ -229,6 +266,8 @@ def main_keyboard(user_id: int) -> InlineKeyboardMarkup:
         [btn("🛒 Магазин услуг", "menu:store", "primary")],
         [btn("📋 Биржа заданий", "menu:tasks", "success")],
         [btn("📦 Мои заказы", "orders:mine", "primary"), btn("🗂 Мои объявления", "my:listings", "success")],
+        [btn("💎 Кошелёк", "wallet:home", "primary")],
+        [btn("🌐 Открыть Mini App", "menu:open_app", "success")],
         [btn("👤 Профиль", "profile")],
     ]
     if is_moderator(user_id):
@@ -402,12 +441,12 @@ def listing_text(listing: sqlite3.Row) -> str:
     kind = "Услуга" if listing["kind"] == "service" else "Задание"
     return (
         f"{'🛍' if listing['kind'] == 'service' else '📋'} <b>{esc(listing['title'])}</b>\n\n"
-        f"<b>Цена:</b> {rubles(listing['price_rub'])}\n"
+        f"<b>Цена:</b> {crypto_money(listing['asset'], listing['amount_atomic']) if listing['amount_atomic'] else 'Не указана'}\n"
         f"<b>Автор:</b> {user_name(listing['author_id'])}\n"
         f"<b>Тип:</b> {kind}\n"
         f"<b>Срок:</b> {esc(listing['deadline'])}\n\n"
         f"<b>Описание:</b>\n{esc(listing['description'])}\n\n"
-        "⚠️ Оплата пока не подключена. Не переводите деньги по договорённости вне бота."
+        "⚠️ Внутренний кошелёк сейчас работает только в демонстрационном режиме. Реальные криптопереводы отключены."
     )
 
 
@@ -425,6 +464,8 @@ def listing_keyboard(listing: sqlite3.Row, viewer_id: int) -> InlineKeyboardMark
 
 def order_keyboard(order: sqlite3.Row, user_id: int) -> InlineKeyboardMarkup:
     rows = [[btn("💬 Открыть чат заказа", f"order:chat:{order['id']}", "primary")]]
+    if user_id == order["buyer_id"] and order["status"] == "in_progress" and order["payment_status"] != "demo_escrow":
+        rows.append([btn("💸 Оплатить из кошелька (DEMO)", f"order:pay_demo:{order['id']}", "success")])
     if user_id == order["seller_id"] and order["status"] == "in_progress":
         rows.append([btn("✅ Отправить на подтверждение", f"order:ready:{order['id']}", "success")])
     if user_id == order["buyer_id"] and order["status"] == "awaiting_review":
@@ -466,7 +507,8 @@ def order_text(order: sqlite3.Row) -> str:
         f"<b>Покупатель:</b> {user_name(order['buyer_id'])}\n"
         f"<b>Исполнитель:</b> {user_name(order['seller_id'])}\n"
         f"<b>Объявление:</b> #{order['listing_id']}\n\n"
-        "Это тестовый заказ: платежи и выплаты пока не подключены."
+        f"Оплата: {'тестовый баланс зарезервирован' if order['payment_status'] == 'demo_escrow' else 'не произведена'}.\n"
+        "Внутренние балансы сейчас демонстрационные: реальные криптоактивы не принимаются и не переводятся."
     )
 
 
@@ -480,7 +522,7 @@ async def notify_mods(bot: Bot, text: str, markup: InlineKeyboardMarkup | None =
 
 async def show_catalog(callback: CallbackQuery, kind: str, page: int) -> None:
     rows = all_rows(
-        "SELECT * FROM listings WHERE kind=? AND status='approved' ORDER BY id DESC LIMIT 8 OFFSET ?",
+        "SELECT * FROM listings WHERE kind=? AND status='approved' AND amount_atomic > 0 ORDER BY id DESC LIMIT 8 OFFSET ?",
         (kind, page * 8),
     )
     title = "🛍 <b>Магазин услуг</b>" if kind == "service" else "📋 <b>Биржа заданий</b>"
@@ -488,7 +530,7 @@ async def show_catalog(callback: CallbackQuery, kind: str, page: int) -> None:
     buttons = []
     for row in rows:
         title_short = row["title"] if len(row["title"]) <= 30 else row["title"][:27] + "..."
-        buttons.append([btn(f"{title_short} · {rubles(row['price_rub'])}", f"listing:open:{row['id']}")])
+        buttons.append([btn(f"{title_short} · {crypto_money(row['asset'], row['amount_atomic'])}", f"listing:open:{row['id']}")])
     nav = []
     if page > 0:
         nav.append(btn("⬅️ Назад", f"browse:{kind}:{page - 1}"))
@@ -716,16 +758,24 @@ async def listing_description(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(description=description)
     await state.set_state(ListingForm.price)
-    await message.answer("Укажи цену в целых рублях. Например: 250. Для бесплатного задания — 0.")
+    await message.answer(
+        "Укажи валюту и цену одним сообщением.\n"
+        "Примеры: <code>USDT 5</code> или <code>TON 0.5</code>."
+    )
 
 
 @router.message(ListingForm.price)
 async def listing_price(message: Message, state: FSMContext) -> None:
-    value = (message.text or "").strip().replace(" ", "")
-    if not value.isdigit() or int(value) > 10_000_000:
-        await message.answer("Введи целое число от 0 до 10 000 000 рублей.")
+    parts = (message.text or "").strip().upper().split()
+    if len(parts) != 2 or parts[0] not in {"USDT", "TON"}:
+        await message.answer("Формат: <code>USDT 5</code> или <code>TON 0.5</code>.")
         return
-    await state.update_data(price=int(value))
+    try:
+        amount_atomic = to_atomic(parts[0], parts[1])
+    except WalletError as exc:
+        await message.answer(f"Цена указана неверно: {esc(exc)}")
+        return
+    await state.update_data(asset=parts[0], amount_atomic=amount_atomic)
     await state.set_state(ListingForm.deadline)
     await message.answer("Укажи срок выполнения или отправь дефис «-», если срок не важен.")
 
@@ -741,10 +791,10 @@ async def listing_deadline(message: Message, state: FSMContext, bot: Bot) -> Non
     data = await state.get_data()
     cursor = execute(
         """
-        INSERT INTO listings(kind, author_id, title, description, price_rub, deadline, status, created_at)
-        VALUES(?,?,?,?,?,?,'pending',?)
+        INSERT INTO listings(kind, author_id, title, description, price_rub, deadline, status, created_at, asset, amount_atomic)
+        VALUES(?,?,?,?,0,?,'pending',?,?,?)
         """,
-        (data["kind"], message.from_user.id, data["title"], data["description"], data["price"], deadline[:100], now()),
+        (data["kind"], message.from_user.id, data["title"], data["description"], deadline[:100], now(), data["asset"], data["amount_atomic"]),
     )
     listing_id = cursor.lastrowid
     await state.clear()
@@ -759,7 +809,7 @@ async def listing_deadline(message: Message, state: FSMContext, bot: Bot) -> Non
         bot,
         f"🆕 <b>Новое объявление #{listing_id}</b>\n"
         f"<b>Тип:</b> {label}\n<b>Название:</b> {esc(data['title'])}\n"
-        f"<b>Цена:</b> {rubles(data['price'])}\n"
+        f"<b>Цена:</b> {crypto_money(data['asset'], data['amount_atomic'])}\n"
         f"<b>Автор:</b> {user_name(message.from_user.id)}\n\n{esc(data['description'])}",
         markup,
     )
@@ -1068,6 +1118,14 @@ async def relay_order_message(message: Message, state: FSMContext, bot: Bot) -> 
     execute(
         "INSERT INTO order_messages(order_id, sender_id, source_chat_id, source_message_id, created_at) VALUES(?,?,?,?,?)",
         (order_id, uid, message.chat.id, message.message_id, now()),
+    )
+    body = message.text or message.caption or ""
+    if not body:
+        body = "[Фото/видео/файл — открой переписку в Telegram]"
+    message_type = "text" if message.text or message.caption else "attachment"
+    db_execute(
+        "INSERT INTO app_messages(order_id, sender_id, body, message_type, source) VALUES(?,?,?,?, 'telegram')",
+        (order_id, uid, body[:4000], message_type),
     )
     recipients = {order["buyer_id"], order["seller_id"]}
     recipients.update(row["user_id"] for row in all_rows("SELECT user_id FROM order_moderators WHERE order_id=?", (order_id,)))
