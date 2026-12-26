@@ -130,7 +130,27 @@ def validate_init_data(init_data: str) -> dict[str, Any]:
 async def current_user(
     x_telegram_init_data: str | None = Header(default=None, alias="X-Telegram-Init-Data"),
 ) -> dict[str, Any]:
-    return validate_init_data(x_telegram_init_data or "")
+    user = validate_init_data(x_telegram_init_data or "")
+    db = connect_db()
+    try:
+        ban = db.execute(
+            "SELECT id, reason, until_ts FROM bans WHERE user_id=? AND active=1 ORDER BY id DESC LIMIT 1",
+            (user["id"],),
+        ).fetchone()
+        if ban:
+            if ban["until_ts"] is not None and int(ban["until_ts"]) <= int(time.time()):
+                db.execute("UPDATE bans SET active=0 WHERE id=?", (ban["id"],))
+                db.commit()
+            else:
+                expiry = "навсегда" if ban["until_ts"] is None else time.strftime("%d.%m.%Y %H:%M UTC", time.gmtime(ban["until_ts"]))
+                raise HTTPException(
+                    403,
+                    f"Доступ заблокирован. Причина: {ban['reason']}. Срок: {expiry}. Номер бана: #{ban['id']}.",
+                )
+        save_user(db, user)
+        return user
+    finally:
+        db.close()
 
 
 def save_user(db: sqlite3.Connection, user: dict[str, Any]) -> None:
