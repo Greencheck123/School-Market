@@ -255,8 +255,8 @@ def tasks_keyboard() -> InlineKeyboardMarkup:
 def moderator_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [btn("⏳ Объявления на проверке", "mod:queue")],
-        [btn("🚩 Жалобы", "mod:reports"), btn("⛔ Активные баны", "mod:bans")],
-        [btn("📦 Последние заказы", "mod:orders")],
+        [btn("🚩 Жалобы", "mod:reports", "danger"), btn("⛔ Активные баны", "mod:bans", "danger")],
+        [btn("📦 Последние заказы", "mod:orders", "primary")],
         [btn("⬅️ Главное меню", "menu:home")],
     ])
 
@@ -426,9 +426,9 @@ def listing_keyboard(listing: sqlite3.Row, viewer_id: int) -> InlineKeyboardMark
 def order_keyboard(order: sqlite3.Row, user_id: int) -> InlineKeyboardMarkup:
     rows = [[btn("💬 Открыть чат заказа", f"order:chat:{order['id']}", "primary")]]
     if user_id == order["seller_id"] and order["status"] == "in_progress":
-        rows.append([btn("✅ Отправить на подтверждение", f"order:ready:{order['id']}")])
+        rows.append([btn("✅ Отправить на подтверждение", f"order:ready:{order['id']}", "success")])
     if user_id == order["buyer_id"] and order["status"] == "awaiting_review":
-        rows.append([btn("✅ Подтвердить выполнение", f"order:complete:{order['id']}")])
+        rows.append([btn("✅ Подтвердить выполнение", f"order:complete:{order['id']}", "success")])
     if user_id in (order["buyer_id"], order["seller_id"]) and order["status"] == "in_progress":
         rows.append([btn("✖️ Отменить заказ", f"order:cancel:{order['id']}", "danger")])
     if user_id in (order["buyer_id"], order["seller_id"]) and order["status"] in ("in_progress", "awaiting_review"):
