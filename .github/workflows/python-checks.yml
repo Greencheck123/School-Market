@@ -22,4 +22,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Compile Python
-        run: python -m compileall -q main.py
+        run: python -m compileall -q main.py api.py service.py wallet_ledger.py
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Import API and service modules
+        env:
+          BOT_TOKEN: test-token
+        run: python -c "import main; import api; import service"
