@@ -296,6 +296,7 @@ def moderator_keyboard() -> InlineKeyboardMarkup:
         [btn("⏳ Объявления на проверке", "mod:queue")],
         [btn("🚩 Жалобы", "mod:reports", "danger"), btn("⛔ Активные баны", "mod:bans", "danger")],
         [btn("📦 Последние заказы", "mod:orders", "primary")],
+        [btn("📤 Заявки на вывод (DEMO)", "mod:withdrawals", "primary")],
         [btn("⬅️ Главное меню", "menu:home")],
     ])
 
@@ -1533,6 +1534,88 @@ async def mod_close_report(callback: CallbackQuery) -> None:
     audit(callback.from_user.id, "close_report", "report", report_id)
     await callback.answer("Жалоба закрыта.")
     await safe_edit(callback, f"✅ Жалоба #{report_id} закрыта.", moderator_keyboard())
+
+
+@router.callback_query(F.data == "mod:withdrawals")
+async def mod_withdrawals(callback: CallbackQuery) -> None:
+    if not is_moderator(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    rows = WalletLedger(db).list_pending_withdrawals()
+    buttons = [
+        [btn(
+            f"#{row['id']} · {crypto_money(row['asset'], row['amount_atomic'])} · ID {row['user_id']}",
+            f"mod:withdrawal:{row['id']}"
+        )]
+        for row in rows
+    ]
+    buttons.append([btn("⬅️ Панель", "mod:home")])
+    await callback.answer()
+    await safe_edit(
+        callback,
+        "📤 <b>Тестовые заявки на вывод</b>\n\n"
+        "Здесь можно отклонить заявку и вернуть тестовый баланс. Реальные транзакции не отправляются."
+        if rows else "📭 Нет ожидающих тестовых заявок на вывод.",
+        InlineKeyboardMarkup(inline_keyboard=buttons),
+    )
+
+
+@router.callback_query(F.data.startswith("mod:withdrawal:"))
+async def mod_withdrawal_detail(callback: CallbackQuery) -> None:
+    if not is_moderator(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    withdrawal_id = int(callback.data.split(":")[2])
+    row = one("SELECT * FROM wallet_withdrawals WHERE id=?", (withdrawal_id,))
+    if not row:
+        await callback.answer("Заявка не найдена.", show_alert=True)
+        return
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [btn("❌ Отклонить и вернуть тестовый баланс", f"mod:withdrawal_reject:{withdrawal_id}", "danger")],
+        [btn("⬅️ К заявкам", "mod:withdrawals")],
+    ])
+    await callback.answer()
+    await safe_edit(
+        callback,
+        f"📤 <b>Заявка на вывод #{withdrawal_id}</b>\n"
+        f"<b>Пользователь:</b> {user_name(row['user_id'])}\n"
+        f"<b>Сумма:</b> {crypto_money(row['asset'], row['amount_atomic'])}\n"
+        f"<b>Адрес:</b> <code>{esc(row['destination'])}</code>\n"
+        f"<b>Статус:</b> {esc(row['status'])}\n\n"
+        "Это тестовая запись. Перевод не отправляется.",
+        markup,
+    )
+
+
+@router.callback_query(F.data.startswith("mod:withdrawal_reject:"))
+async def mod_withdrawal_reject(callback: CallbackQuery, bot: Bot) -> None:
+    if not is_moderator(callback.from_user.id):
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    withdrawal_id = int(callback.data.split(":")[2])
+    row = one("SELECT * FROM wallet_withdrawals WHERE id=?", (withdrawal_id,))
+    if not row:
+        await callback.answer("Заявка не найдена.", show_alert=True)
+        return
+    try:
+        WalletLedger(db).reject_withdrawal(withdrawal_id, callback.from_user.id)
+    except WalletError as exc:
+        await callback.answer(str(exc), show_alert=True)
+        return
+    audit(callback.from_user.id, "reject_demo_withdrawal", "withdrawal", withdrawal_id)
+    try:
+        await bot.send_message(
+            row["user_id"],
+            f"❌ Тестовая заявка на вывод #{withdrawal_id} отклонена. Тестовый баланс возвращён.",
+        )
+    except (TelegramBadRequest, TelegramForbiddenError):
+        pass
+    await callback.answer("Заявка отклонена, демо-баланс возвращён.")
+    await safe_edit(
+        callback,
+        f"✅ Тестовая заявка #{withdrawal_id} отклонена. Тестовый баланс возвращён.",
+        InlineKeyboardMarkup(inline_keyboard=[[btn("📤 К заявкам на вывод", "mod:withdrawals")]]),
+    )
 
 
 @router.callback_query(F.data == "mod:orders")
