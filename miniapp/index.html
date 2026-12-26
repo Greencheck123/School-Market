@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>SchoolMarket · Оплата</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: var(--tg-theme-bg-color, #101827);
+      --card: var(--tg-theme-secondary-bg-color, #1d293b);
+      --text: var(--tg-theme-text-color, #f8fafc);
+      --muted: var(--tg-theme-hint-color, #9ca3af);
+      --accent: var(--tg-theme-button-color, #3686f5);
+      --accent-text: var(--tg-theme-button-text-color, #ffffff);
+      --line: rgba(148, 163, 184, .18);
+      --green: #22c55e;
+      --red: #fb7185;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+      background:
+        radial-gradient(circle at 12% 0%, rgba(59,130,246,.22), transparent 34%),
+        radial-gradient(circle at 100% 20%, rgba(34,197,94,.12), transparent 30%),
+        var(--bg);
+      color: var(--text);
+      font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .wrap { max-width: 520px; margin: 0 auto; }
+    .brand { display:flex; align-items:center; gap:11px; margin: 5px 0 25px; }
+    .logo {
+      display:grid; place-items:center; width:44px; height:44px; border-radius:15px;
+      background:linear-gradient(135deg,#3b82f6,#22c55e); color:white; font-size:22px;
+      box-shadow:0 10px 28px rgba(37,99,235,.25);
+    }
+    .brand strong { display:block; font-size:17px; letter-spacing:.1px; }
+    .brand span { color:var(--muted); font-size:12px; }
+    h1 { margin:0 0 7px; font-size:25px; letter-spacing:-.7px; }
+    .subtitle { margin:0 0 20px; color:var(--muted); }
+    .card {
+      background:color-mix(in srgb, var(--card) 92%, transparent);
+      border:1px solid var(--line); border-radius:22px; padding:18px;
+      box-shadow:0 18px 50px rgba(0,0,0,.14); margin-bottom:14px;
+    }
+    .eyebrow { color:var(--muted); text-transform:uppercase; font-weight:700; font-size:10px; letter-spacing:1.1px; }
+    .item-title { font-weight:700; font-size:17px; margin:7px 0 3px; overflow-wrap:anywhere; }
+    .order-id { color:var(--muted); font-size:12px; }
+    .total { display:flex; align-items:end; justify-content:space-between; margin:18px 0 12px; }
+    .total .label { color:var(--muted); font-size:13px; }
+    .total .amount { font-size:31px; font-weight:800; letter-spacing:-1px; }
+    .line { height:1px; background:var(--line); margin:14px 0; }
+    .row { display:flex; justify-content:space-between; gap:12px; margin:9px 0; color:var(--muted); font-size:13px; }
+    .row b { color:var(--text); font-weight:650; text-align:right; }
+    .row .green { color:var(--green); }
+    .section-title { font-weight:750; margin:0 0 12px; }
+    .method {
+      display:flex; align-items:center; gap:12px; width:100%; text-align:left;
+      background:transparent; color:var(--text); border:1px solid var(--line);
+      padding:13px; border-radius:15px; margin:8px 0; font:inherit; cursor:pointer;
+    }
+    .method.selected { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
+    .method-icon { display:grid; place-items:center; width:38px; height:38px; border-radius:12px; background:var(--card); font-size:19px; flex:none; }
+    .method strong { display:block; font-size:14px; }
+    .method small { color:var(--muted); display:block; margin-top:2px; font-size:11px; }
+    .check { margin-left:auto; color:var(--accent); font-weight:900; }
+    .notice {
+      border:1px solid rgba(245,158,11,.3); background:rgba(245,158,11,.09);
+      color:var(--text); padding:13px 14px; border-radius:15px; font-size:12px;
+    }
+    .notice strong { color:#fbbf24; }
+    .primary {
+      width:100%; border:0; border-radius:15px; padding:15px 18px; margin-top:15px;
+      background:var(--accent); color:var(--accent-text); font-size:15px; font-weight:750;
+      cursor:pointer; box-shadow:0 8px 22px color-mix(in srgb, var(--accent) 28%, transparent);
+    }
+    .primary:active { transform:scale(.99); }
+    .foot { color:var(--muted); text-align:center; font-size:11px; margin:17px 8px 0; }
+    .state { display:none; text-align:center; padding:12px 0 4px; }
+    .state.show { display:block; }
+    .state-icon { font-size:38px; margin-bottom:8px; }
+    .state strong { display:block; margin-bottom:4px; }
+    .state p { color:var(--muted); font-size:13px; margin:0; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="brand">
+      <div class="logo">S</div>
+      <div><strong>SchoolMarket</strong><span>Защищённое оформление заказа</span></div>
+    </div>
+
+    <h1>Оплата заказа</h1>
+    <p class="subtitle">Проверь детали перед продолжением.</p>
+
+    <section class="card">
+      <div class="eyebrow">Информация о заказе</div>
+      <div class="item-title" id="item">Пример заказа</div>
+      <div class="order-id" id="order">Заказ № DEMO</div>
+      <div class="total">
+        <div class="label">К оплате</div>
+        <div class="amount" id="amount">250 ₽</div>
+      </div>
+      <div class="line"></div>
+      <div class="row"><span>Стоимость заказа</span><b id="price">250 ₽</b></div>
+      <div class="row"><span>Комиссия платформы (5%)</span><b id="fee">12,50 ₽</b></div>
+      <div class="row"><span>Исполнителю после комиссии</span><b class="green" id="seller">237,50 ₽</b></div>
+      <div class="row"><span>Комиссия платёжного провайдера</span><b>По договору</b></div>
+    </section>
+
+    <section class="card">
+      <p class="section-title">Способ оплаты</p>
+      <button class="method selected" data-method="rub" type="button">
+        <span class="method-icon">₽</span>
+        <span><strong>Рубли · карта / СБП</strong><small>Для физических товаров и офлайн-услуг</small></span>
+        <span class="check">✓</span>
+      </button>
+      <button class="method" data-method="stars" type="button">
+        <span class="method-icon">⭐</span>
+        <span><strong>Telegram Stars</strong><small>Для цифровых товаров и услуг внутри Telegram</small></span>
+        <span class="check"></span>
+      </button>
+      <div class="notice">
+        <strong>Демонстрационный экран.</strong> Настоящее списание денег, ввод карты и выплаты исполнителю здесь отключены. Для цифровых услуг внутри Telegram правила требуют оплату Stars; рублёвый провайдер подходит для физических товаров и услуг.
+      </div>
+      <button class="primary" id="continue" type="button">Посмотреть демо-подтверждение</button>
+      <div class="state" id="state">
+        <div class="state-icon">🧪</div>
+        <strong>Это только пример — платёж не создан</strong>
+        <p>Деньги не списаны. Когда подключим и проверим провайдера, здесь появится настоящий защищённый платёж.</p>
+      </div>
+    </section>
+    <p class="foot">SchoolMarket · Прототип интерфейса оплаты · Не вводи здесь платёжные данные</p>
+  </main>
+
+  <script>
+    (function () {
+      const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (tg) { tg.ready(); tg.expand(); }
+
+      const params = new URLSearchParams(window.location.search);
+      const orderId = params.get("order_id") || "DEMO";
+      const itemName = params.get("item") || "Пример заказа";
+      const parsed = Number(params.get("amount") || 250);
+      const amount = Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : 250;
+      const fee = Math.round(amount * 0.05 * 100) / 100;
+      const seller = Math.max(0, amount - fee);
+      const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 2 });
+
+      document.getElementById("item").textContent = itemName;
+      document.getElementById("order").textContent = "Заказ № " + orderId;
+      document.getElementById("amount").textContent = money.format(amount);
+      document.getElementById("price").textContent = money.format(amount);
+      document.getElementById("fee").textContent = money.format(fee);
+      document.getElementById("seller").textContent = money.format(seller);
+
+      let method = "rub";
+      document.querySelectorAll(".method").forEach(function (button) {
+        button.addEventListener("click", function () {
+          method = button.dataset.method;
+          document.querySelectorAll(".method").forEach(function (item) {
+            item.classList.toggle("selected", item === button);
+            item.querySelector(".check").textContent = item === button ? "✓" : "";
+          });
+        });
+      });
+
+      document.getElementById("continue").addEventListener("click", function () {
+        const state = document.getElementById("state");
+        state.classList.add("show");
+        this.textContent = method === "rub" ? "Демо рублёвой оплаты просмотрено" : "Демо Stars просмотрено";
+        this.disabled = true;
+        this.style.opacity = ".7";
+        if (tg && typeof tg.HapticFeedback !== "undefined") {
+          tg.HapticFeedback.notificationOccurred("success");
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
