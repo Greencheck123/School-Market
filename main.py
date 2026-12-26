@@ -471,7 +471,7 @@ def order_keyboard(order: sqlite3.Row, user_id: int) -> InlineKeyboardMarkup:
         rows.append([btn("✅ Отправить на подтверждение", f"order:ready:{order['id']}", "success")])
     if user_id == order["buyer_id"] and order["status"] == "awaiting_review":
         rows.append([btn("✅ Подтвердить выполнение", f"order:complete:{order['id']}", "success")])
-    if user_id in (order["buyer_id"], order["seller_id"]) and order["status"] == "in_progress":
+    if user_id in (order["buyer_id"], order["seller_id"]) and order["status"] in ("in_progress", "awaiting_review"):
         rows.append([btn("✖️ Отменить заказ", f"order:cancel:{order['id']}", "danger")])
     if user_id in (order["buyer_id"], order["seller_id"]) and order["status"] in ("in_progress", "awaiting_review"):
         rows.append([btn("⚖️ Сообщить о проблеме", f"order:report:{order['id']}", "danger")])
@@ -1158,7 +1158,7 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
                 except (TelegramBadRequest, TelegramForbiddenError):
                     pass
     elif action == "cancel":
-        if not participant or order["status"] != "in_progress":
+        if not participant or order["status"] not in ("in_progress", "awaiting_review"):
             await callback.answer("Этот заказ нельзя отменить на текущем этапе.", show_alert=True)
             return
         hold = one("SELECT status FROM wallet_order_holds WHERE order_id=?", (order_id,))
@@ -1169,7 +1169,7 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
                 await callback.answer(f"Не удалось вернуть резерв: {esc(exc)}", show_alert=True)
                 return
             execute("UPDATE orders SET payment_status='demo_refunded' WHERE id=?", (order_id,))
-        execute("UPDATE orders SET status='cancelled', updated_at=? WHERE id=? AND status='in_progress'", (now(), order_id))
+        execute("UPDATE orders SET status='cancelled', updated_at=? WHERE id=? AND status IN ('in_progress','awaiting_review')", (now(), order_id))
         if order["kind"] == "task":
             execute("UPDATE listings SET status='approved' WHERE id=? AND status='in_progress'", (order["listing_id"],))
         audit(uid, "cancel_order", "order", order_id)
