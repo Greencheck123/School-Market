@@ -707,6 +707,20 @@ async def unban_command(message: Message, bot: Bot) -> None:
         pass
 
 
+@router.callback_query(F.data == "menu:open_app")
+async def open_mini_app(callback: CallbackQuery) -> None:
+    if not WEBAPP_URL.startswith("https://"):
+        await callback.answer("Mini App URL не настроен.", show_alert=True)
+        return
+    await callback.answer()
+    await callback.message.answer(
+        "🌐 <b>SchoolMarket Mini App</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Открыть полное приложение", web_app=WebAppInfo(url=WEBAPP_URL), style="primary")
+        ]]),
+    )
+
+
 @router.callback_query(F.data == "menu:home")
 async def home(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
@@ -938,6 +952,111 @@ async def my_listing_detail(callback: CallbackQuery) -> None:
         await callback.answer("Неизвестное действие.", show_alert=True)
 
 
+def wallet_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    rows = [
+        [btn("📥 Пополнить (только DEMO)", "wallet:demo_topup", "success")] if user_id in ADMIN_IDS else [],
+        [btn("📤 Запросить вывод (DEMO)", "wallet:withdraw", "primary")],
+        [btn("🌐 Открыть Mini App", "menu:open_app", "success")],
+        [btn("⬅️ Главное меню", "menu:home")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=[row for row in rows if row])
+
+
+def wallet_text(user_id: int) -> str:
+    ledger = WalletLedger(db)
+    usdt = ledger.get_balance(user_id, "USDT")
+    ton = ledger.get_balance(user_id, "TON")
+    return (
+        "💎 <b>SchoolMarket Wallet</b>\n\n"
+        f"<b>USDT доступно:</b> {crypto_money('USDT', usdt.available)}\n"
+        f"<b>USDT зарезервировано:</b> {crypto_money('USDT', usdt.locked)}\n"
+        f"<b>USDT ожидает вывода:</b> {crypto_money('USDT', usdt.withdrawal_pending)}\n\n"
+        f"<b>TON доступно:</b> {crypto_money('TON', ton.available)}\n"
+        f"<b>TON зарезервировано:</b> {crypto_money('TON', ton.locked)}\n"
+        f"<b>TON ожидает вывода:</b> {crypto_money('TON', ton.withdrawal_pending)}\n\n"
+        "⚠️ Это демонстрационный внутренний баланс. Никакие реальные криптоактивы не зачисляются и не отправляются."
+    )
+
+
+@router.callback_query(F.data == "wallet:home")
+async def wallet_home(callback: CallbackQuery) -> None:
+    await callback.answer()
+    await safe_edit(callback, wallet_text(callback.from_user.id), wallet_keyboard(callback.from_user.id))
+
+
+@router.callback_query(F.data == "wallet:demo_topup")
+async def wallet_demo_topup(callback: CallbackQuery) -> None:
+    user_id = callback.from_user.id
+    if user_id not in ADMIN_IDS:
+        await callback.answer("Демо-пополнение доступно только администратору.", show_alert=True)
+        return
+    ledger = WalletLedger(db)
+    ledger.demo_credit(user_id, "USDT", "25")
+    ledger.demo_credit(user_id, "TON", "2")
+    await callback.answer("Зачислены тестовые единицы, не криптовалюта.")
+    await safe_edit(callback, wallet_text(user_id), wallet_keyboard(user_id))
+
+
+@router.callback_query(F.data == "wallet:withdraw")
+async def wallet_withdraw_start(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await state.set_state(WithdrawalForm.amount)
+    await callback.answer()
+    await callback.message.answer(
+        "Укажи валюту и сумму для тестовой заявки на вывод.\n"
+        "Например: <code>USDT 2</code> или <code>TON 0.5</code>.\n"
+        "Реальный перевод отключён."
+    )
+
+
+@router.message(WithdrawalForm.amount)
+async def wallet_withdraw_amount(message: Message, state: FSMContext) -> None:
+    parts = (message.text or "").strip().upper().split()
+    if len(parts) != 2 or parts[0] not in {"USDT", "TON"}:
+        await message.answer("Формат: <code>USDT 2</code> или <code>TON 0.5</code>.")
+        return
+    try:
+        amount_atomic = to_atomic(parts[0], parts[1])
+    except WalletError as exc:
+        await message.answer(f"Неверная сумма: {esc(exc)}")
+        return
+    await state.update_data(asset=parts[0], amount=parts[1], amount_atomic=amount_atomic)
+    await state.set_state(WithdrawalForm.destination)
+    await message.answer("Отправь тестовый TON-адрес для заявки. Никакая транзакция не будет отправлена.")
+
+
+@router.message(WithdrawalForm.destination)
+async def wallet_withdraw_destination(message: Message, state: FSMContext) -> None:
+    destination = (message.text or "").strip()
+    if not 40 <= len(destination) <= 128:
+        await message.answer("Проверь адрес: длина должна быть от 40 до 128 символов.")
+        return
+    data = await state.get_data()
+    try:
+        withdrawal_id = WalletLedger(db).request_withdrawal(
+            message.from_user.id, data["asset"], data["amount"], destination
+        )
+    except WalletError as exc:
+        await message.answer(f"Не удалось создать заявку: {esc(exc)}")
+        await state.clear()
+        return
+    await state.clear()
+    await message.answer(
+        f"✅ Тестовая заявка на вывод #{withdrawal_id} создана.\n"
+        f"Сумма: {crypto_money(data['asset'], data['amount_atomic'])}\n"
+        "Статус: ожидает проверки. Реальный перевод не отправляется.",
+        reply_markup=wallet_keyboard(message.from_user.id),
+    )
+    await notify_mods(
+        message.bot,
+        f"📤 <b>Тестовая заявка на вывод #{withdrawal_id}</b>\n"
+        f"Пользователь: {user_name(message.from_user.id)}\n"
+        f"Сумма: {crypto_money(data['asset'], data['amount_atomic'])}\n"
+        f"Адрес: <code>{esc(destination)}</code>\n"
+        "Реальная отправка отключена.",
+    )
+
+
 @router.callback_query(F.data == "profile")
 async def profile(callback: CallbackQuery) -> None:
     uid = callback.from_user.id
@@ -1007,10 +1126,47 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
             except TelegramBadRequest:
                 continue
         await callback.message.answer(order_text(order), reply_markup=order_keyboard(order, uid))
+    elif action == "pay_demo":
+        if uid != order["buyer_id"] or order["status"] != "in_progress":
+            await callback.answer("Оплатить этот заказ сейчас нельзя.", show_alert=True)
+            return
+        if order["payment_status"] == "demo_escrow":
+            await callback.answer("Средства уже зарезервированы.", show_alert=True)
+            return
+        listing = one("SELECT asset, amount_atomic FROM listings WHERE id=?", (order["listing_id"],))
+        try:
+            WalletLedger(db).hold_for_order(
+                order_id, order["buyer_id"], order["seller_id"],
+                listing["asset"], from_atomic(listing["asset"], int(listing["amount_atomic"]))
+            )
+        except WalletError as exc:
+            await callback.answer(str(exc), show_alert=True)
+            return
+        execute("UPDATE orders SET payment_status='demo_escrow', updated_at=? WHERE id=?", (now(), order_id))
+        updated_order = one("SELECT * FROM orders WHERE id=?", (order_id,))
+        await callback.answer("Тестовая сумма зарезервирована.")
+        await safe_edit(
+            callback,
+            order_text(updated_order) + "\n\n✅ Тестовая оплата зарезервирована во внутреннем балансе.",
+            order_keyboard(updated_order, uid),
+        )
+        for person_id in (order["buyer_id"], order["seller_id"]):
+            if person_id != uid:
+                try:
+                    await bot.send_message(person_id, f"💳 Заказ #{order_id}: тестовый баланс зарезервирован. Реальных средств нет.")
+                except (TelegramBadRequest, TelegramForbiddenError):
+                    pass
     elif action == "cancel":
         if not participant or order["status"] != "in_progress":
             await callback.answer("Этот заказ нельзя отменить на текущем этапе.", show_alert=True)
             return
+        hold = one("SELECT status FROM wallet_order_holds WHERE order_id=?", (order_id,))
+        if hold and hold["status"] == "held":
+            try:
+                WalletLedger(db).refund_order(order_id)
+            except WalletError as exc:
+                await callback.answer(f"Не удалось вернуть резерв: {esc(exc)}", show_alert=True)
+                return
         execute("UPDATE orders SET status='cancelled', updated_at=? WHERE id=? AND status='in_progress'", (now(), order_id))
         if order["kind"] == "task":
             execute("UPDATE listings SET status='approved' WHERE id=? AND status='in_progress'", (order["listing_id"],))
@@ -1034,6 +1190,12 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
         if uid != order["seller_id"] or order["status"] != "in_progress":
             await callback.answer("Это действие сейчас недоступно.", show_alert=True)
             return
+        if order["payment_status"] != "demo_escrow":
+            await callback.answer("Сначала покупатель должен оплатить заказ из внутреннего баланса (DEMO).", show_alert=True)
+            return
+        if uid != order["seller_id"] or order["status"] != "in_progress":
+            await callback.answer("Это действие сейчас недоступно.", show_alert=True)
+            return
         execute("UPDATE orders SET status='awaiting_review', updated_at=? WHERE id=?", (now(), order_id))
         updated = one("SELECT * FROM orders WHERE id=?", (order_id,))
         await callback.answer("Отправлено на подтверждение.")
@@ -1049,6 +1211,11 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
     elif action == "complete":
         if uid != order["buyer_id"] or order["status"] != "awaiting_review":
             await callback.answer("Сначала исполнитель должен отправить результат.", show_alert=True)
+            return
+        try:
+            WalletLedger(db).settle_order(order_id)
+        except WalletError as exc:
+            await callback.answer(f"Не удалось распределить резерв: {esc(exc)}", show_alert=True)
             return
         execute("UPDATE orders SET status='completed', updated_at=? WHERE id=?", (now(), order_id))
         if order["kind"] == "task":
