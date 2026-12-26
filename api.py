@@ -1,0 +1,638 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qsl
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from wallet_ledger import WalletLedger, WalletError, from_atomic, to_atomic
+
+BASE_DIR = Path(__file__).resolve().parent
+DATABASE_PATH = os.getenv("DATABASE_PATH", str(BASE_DIR / "schoolmarket.db"))
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+ADMIN_IDS = {
+    int(value)
+    for value in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",")
+    if value.isdigit()
+}
+MODERATOR_IDS = {
+    int(value)
+    for value in os.getenv("MODERATOR_IDS", "").replace(" ", "").split(",")
+    if value.isdigit()
+} | ADMIN_IDS
+DEMO_WALLET_MODE = os.getenv("DEMO_WALLET_MODE", "1").lower() in {"1", "true", "yes"}
+APP_ORIGIN = os.getenv("APP_ORIGIN", "https://greencheck123.github.io").strip().rstrip("/")
+
+app = FastAPI(title="SchoolMarket API", version="0.2.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[APP_ORIGIN, "http://localhost:8000", "http://127.0.0.1:8000"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Telegram-Init-Data"],
+)
+
+
+def connect_db() -> sqlite3.Connection:
+    connection = sqlite3.connect(DATABASE_PATH, timeout=15, check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA journal_mode=WAL")
+    return connection
+
+
+def migrate_db() -> None:
+    db = connect_db()
+    try:
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS app_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER NOT NULL,
+                sender_id INTEGER NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                message_type TEXT NOT NULL DEFAULT 'text',
+                source TEXT NOT NULL DEFAULT 'miniapp',
+                created_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+            CREATE INDEX IF NOT EXISTS idx_app_messages_order
+                ON app_messages(order_id, id);
+
+            CREATE TABLE IF NOT EXISTS hidden_orders (
+                order_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                hidden_at INTEGER NOT NULL,
+                PRIMARY KEY(order_id, user_id)
+            );
+            """
+        )
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(listings)").fetchall()}
+        if "asset" not in columns:
+            db.execute("ALTER TABLE listings ADD COLUMN asset TEXT NOT NULL DEFAULT 'TON'")
+        if "amount_atomic" not in columns:
+            db.execute("ALTER TABLE listings ADD COLUMN amount_atomic INTEGER NOT NULL DEFAULT 0")
+        # Previous MVP stored prices in RUB. Never reinterpret those values as crypto.
+        db.execute(
+            "UPDATE listings SET status='needs_reprice' "
+            "WHERE amount_atomic=0 AND price_rub>0 AND status IN ('approved','pending')"
+        )
+        db.commit()
+        WalletLedger(db).init_schema()
+    finally:
+        db.close()
+
+
+@app.on_event("startup")
+async def on_startup() -> None:
+    migrate_db()
+
+
+def validate_init_data(init_data: str) -> dict[str, Any]:
+    if not BOT_TOKEN:
+        raise HTTPException(503, "Telegram bot token is not configured on the API server.")
+    if not init_data:
+        raise HTTPException(401, "Open SchoolMarket inside Telegram to sign in.")
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True, strict_parsing=False))
+        received_hash = pairs.pop("hash", "")
+        auth_date = int(pairs.get("auth_date", "0"))
+    except (ValueError, TypeError):
+        raise HTTPException(401, "Invalid Telegram initData.")
+    if not received_hash or auth_date <= 0 or time.time() - auth_date > 86400 or auth_date > time.time() + 60:
+        raise HTTPException(401, "Telegram session expired. Reopen the Mini App.")
+    check_string = "\n".join(f"{key}={value}" for key, value in sorted(pairs.items()))
+    secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+    calculated = hmac.new(secret_key, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(calculated, received_hash):
+        raise HTTPException(401, "Telegram session signature is invalid.")
+    try:
+        user = json.loads(pairs["user"])
+        user_id = int(user["id"])
+    except (KeyError, ValueError, TypeError, json.JSONDecodeError):
+        raise HTTPException(401, "Telegram user data is missing.")
+    return {"id": user_id, "username": user.get("username"), "full_name": " ".join(
+        part for part in [user.get("first_name"), user.get("last_name")] if part
+    )}
+
+
+async def current_user(
+    x_telegram_init_data: str | None = Header(default=None, alias="X-Telegram-Init-Data"),
+) -> dict[str, Any]:
+    return validate_init_data(x_telegram_init_data or "")
+
+
+def save_user(db: sqlite3.Connection, user: dict[str, Any]) -> None:
+    db.execute(
+        """
+        INSERT INTO users(user_id, username, full_name, created_at)
+        VALUES(?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET username=excluded.username, full_name=excluded.full_name
+        """,
+        (user["id"], user.get("username"), user.get("full_name") or "", int(time.time())),
+    )
+    db.commit()
+
+
+def is_mod(user_id: int) -> bool:
+    return user_id in MODERATOR_IDS
+
+
+def money(asset: str, amount: int) -> str:
+    return f"{from_atomic(asset, amount)} {asset}"
+
+
+def listing_dict(row: sqlite3.Row) -> dict[str, Any]:
+    asset = row["asset"] if "asset" in row.keys() else "TON"
+    atomic = int(row["amount_atomic"] or 0) if "amount_atomic" in row.keys() else 0
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "author_id": row["author_id"],
+        "title": row["title"],
+        "description": row["description"],
+        "asset": asset,
+        "amount_atomic": atomic,
+        "price": money(asset, atomic) if atomic > 0 else "Цена не задана",
+        "deadline": row["deadline"],
+        "status": row["status"],
+        "created_at": row["created_at"],
+    }
+
+
+def order_dict(row: sqlite3.Row, listing: sqlite3.Row | None = None) -> dict[str, Any]:
+    item = None
+    if listing is not None:
+        item = {
+            "id": listing["id"],
+            "title": listing["title"],
+            "asset": listing["asset"],
+            "amount_atomic": int(listing["amount_atomic"] or 0),
+            "price": money(listing["asset"], int(listing["amount_atomic"] or 0)),
+        }
+    return {
+        "id": row["id"],
+        "listing_id": row["listing_id"],
+        "kind": row["kind"],
+        "buyer_id": row["buyer_id"],
+        "seller_id": row["seller_id"],
+        "status": row["status"],
+        "payment_status": row["payment_status"],
+        "created_at": row["created_at"],
+        "listing": item,
+    }
+
+
+def wallet_for(db: sqlite3.Connection) -> WalletLedger:
+    return WalletLedger(db)
+
+
+class ListingCreate(BaseModel):
+    kind: str = Field(pattern="^(service|task)$")
+    title: str = Field(min_length=3, max_length=60)
+    description: str = Field(min_length=10, max_length=3000)
+    asset: str = Field(pattern="^(TON|USDT)$")
+    amount: str = Field(min_length=1, max_length=40)
+    deadline: str = Field(default="Не указан", max_length=100)
+
+
+class OrderCreate(BaseModel):
+    listing_id: int = Field(gt=0)
+
+
+class ChatMessageCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class DemoCreditRequest(BaseModel):
+    asset: str = Field(pattern="^(TON|USDT)$")
+    amount: str = Field(default="25", min_length=1, max_length=40)
+
+
+class WithdrawalCreate(BaseModel):
+    asset: str = Field(pattern="^(TON|USDT)$")
+    amount: str = Field(min_length=1, max_length=40)
+    destination: str = Field(min_length=40, max_length=128)
+
+
+class ReviewRequest(BaseModel):
+    action: str = Field(pattern="^(approve|reject|delete)$")
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok", "mode": "demo-ledger", "network": "TON testnet only"}
+
+
+@app.get("/api/me")
+async def me(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = connect_db()
+    try:
+        save_user(db, user)
+        ledger = wallet_for(db)
+        balances = {
+            asset: {
+                "available": money(asset, ledger.get_balance(user["id"], asset).available),
+                "locked": money(asset, ledger.get_balance(user["id"], asset).locked),
+                "withdrawal_pending": money(asset, ledger.get_balance(user["id"], asset).withdrawal_pending),
+            }
+            for asset in ("USDT", "TON")
+        }
+        return {
+            "user": user,
+            "is_moderator": is_mod(user["id"]),
+            "balances": balances,
+            "demo_mode": True,
+            "notice": "Internal balances are DEMO credits. No real crypto is held or transferred.",
+        }
+    finally:
+        db.close()
+
+
+@app.get("/api/listings")
+async def listings(kind: str = "service", user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if kind not in {"service", "task"}:
+        raise HTTPException(400, "Invalid listing type.")
+    db = connect_db()
+    try:
+        save_user(db, user)
+        rows = db.execute(
+            """
+            SELECT * FROM listings
+            WHERE kind=? AND status='approved' AND amount_atomic > 0
+            ORDER BY id DESC LIMIT 100
+            """,
+            (kind,),
+        ).fetchall()
+        return {"items": [listing_dict(row) for row in rows]}
+    finally:
+        db.close()
+
+
+@app.get("/api/my-listings")
+async def my_listings(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = connect_db()
+    try:
+        rows = db.execute(
+            "SELECT * FROM listings WHERE author_id=? ORDER BY id DESC LIMIT 100",
+            (user["id"],),
+        ).fetchall()
+        return {"items": [listing_dict(row) for row in rows]}
+    finally:
+        db.close()
+
+
+@app.post("/api/listings")
+async def create_listing(payload: ListingCreate, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    try:
+        amount_atomic = to_atomic(payload.asset, payload.amount)
+    except WalletError as exc:
+        raise HTTPException(400, str(exc))
+    db = connect_db()
+    try:
+        save_user(db, user)
+        cursor = db.execute(
+            """
+            INSERT INTO listings(kind, author_id, title, description, price_rub, deadline,
+                                 status, created_at, asset, amount_atomic)
+            VALUES(?,?,?,?,0,?,'pending',?,?,?)
+            """,
+            (
+                payload.kind, user["id"], payload.title.strip(), payload.description.strip(),
+                payload.deadline.strip() or "Не указан", int(time.time()),
+                payload.asset, amount_atomic,
+            ),
+        )
+        db.commit()
+        return {"id": cursor.lastrowid, "status": "pending", "message": "Отправлено на проверку модераторам."}
+    finally:
+        db.close()
+
+
+@app.post("/api/listings/{listing_id}/remove")
+async def remove_listing(listing_id: int, user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
+    db = connect_db()
+    try:
+        result = db.execute(
+            "UPDATE listings SET status='deleted' WHERE id=? AND author_id=? AND status IN ('pending','approved')",
+            (listing_id, user["id"]),
+        )
+        db.commit()
+        if result.rowcount != 1:
+            raise HTTPException(404, "Объявление нельзя снять или оно не найдено.")
+        return {"status": "removed"}
+    finally:
+        db.close()
+
+
+@app.get("/api/orders")
+async def my_orders(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = connect_db()
+    try:
+        rows = db.execute(
+            """
+            SELECT o.*, l.title, l.asset, l.amount_atomic
+            FROM orders o JOIN listings l ON l.id=o.listing_id
+            WHERE (o.buyer_id=? OR o.seller_id=?)
+              AND o.id NOT IN (SELECT order_id FROM hidden_orders WHERE user_id=?)
+            ORDER BY o.id DESC LIMIT 100
+            """,
+            (user["id"], user["id"], user["id"]),
+        ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            result.append({
+                "id": item["id"], "listing_id": item["listing_id"], "kind": item["kind"],
+                "buyer_id": item["buyer_id"], "seller_id": item["seller_id"],
+                "status": item["status"], "payment_status": item["payment_status"],
+                "created_at": item["created_at"],
+                "listing": {
+                    "title": item["title"], "asset": item["asset"],
+                    "amount_atomic": item["amount_atomic"],
+                    "price": money(item["asset"], int(item["amount_atomic"] or 0)),
+                },
+            })
+        return {"items": result}
+    finally:
+        db.close()
+
+
+@app.post("/api/orders")
+async def create_order(payload: OrderCreate, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = connect_db()
+    try:
+        save_user(db, user)
+        db.execute("BEGIN IMMEDIATE")
+        listing = db.execute("SELECT * FROM listings WHERE id=?", (payload.listing_id,)).fetchone()
+        if not listing or listing["status"] != "approved" or int(listing["amount_atomic"] or 0) <= 0:
+            db.rollback()
+            raise HTTPException(404, "Объявление недоступно.")
+        if listing["author_id"] == user["id"]:
+            db.rollback()
+            raise HTTPException(400, "Нельзя заказать собственное объявление.")
+        if listing["kind"] == "service":
+            buyer_id, seller_id = user["id"], listing["author_id"]
+        else:
+            buyer_id, seller_id = listing["author_id"], user["id"]
+            update = db.execute(
+                "UPDATE listings SET status='in_progress' WHERE id=? AND status='approved'",
+                (payload.listing_id,),
+            )
+            if update.rowcount != 1:
+                db.rollback()
+                raise HTTPException(409, "Задание уже взял другой исполнитель.")
+        cursor = db.execute(
+            """
+            INSERT INTO orders(listing_id, kind, buyer_id, seller_id, status, payment_status, created_at, updated_at)
+            VALUES(?,?,?,?,'in_progress','not_connected',?,?)
+            """,
+            (listing["id"], listing["kind"], buyer_id, seller_id, int(time.time()), int(time.time())),
+        )
+        order_id = cursor.lastrowid
+        db.commit()
+        return {"id": order_id, "status": "in_progress", "buyer_id": buyer_id, "seller_id": seller_id}
+    except HTTPException:
+        raise
+    except sqlite3.Error:
+        db.rollback()
+        raise HTTPException(500, "Не удалось создать заказ.")
+    finally:
+        db.close()
+
+
+def check_order_access(db: sqlite3.Connection, order_id: int, user: dict[str, Any]) -> sqlite3.Row:
+    order = db.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+    if not order:
+        raise HTTPException(404, "Заказ не найден.")
+    if user["id"] not in (order["buyer_id"], order["seller_id"]) and not is_mod(user["id"]):
+        raise HTTPException(403, "Нет доступа к заказу.")
+    return order
+
+
+@app.get("/api/orders/{order_id}")
+async def get_order(order_id: int, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = connect_db()
+    try:
+        order = check_order_access(db, order_id, user)
+        listing = db.execute("SELECT * FROM listings WHERE id=?", (order["listing_id"],)).fetchone()
+        return order_dict(order, listing)
+    finally:
+        db.close()
+
+
+@app.get("/api/orders/{order_id}/messages")
+async def get_messages(order_id: int, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = connect_db()
+    try:
+        check_order_access(db, order_id, user)
+        messages = db.execute(
+            "SELECT id, sender_id, body, message_type, source, created_at FROM app_messages "
+            "WHERE order_id=? ORDER BY id ASC LIMIT 200",
+            (order_id,),
+        ).fetchall()
+        return {"items": [dict(row) for row in messages]}
+    finally:
+        db.close()
+
+
+@app.post("/api/orders/{order_id}/messages")
+async def post_message(
+    order_id: int,
+    payload: ChatMessageCreate,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    body = payload.body.strip()
+    if not body:
+        raise HTTPException(400, "Message is empty.")
+    db = connect_db()
+    try:
+        order = check_order_access(db, order_id, user)
+        if user["id"] not in (order["buyer_id"], order["seller_id"]):
+            if not db.execute(
+                "SELECT 1 FROM order_moderators WHERE order_id=? AND user_id=?",
+                (order_id, user["id"]),
+            ).fetchone():
+                raise HTTPException(403, "Moderator must join this order before writing.")
+        cursor = db.execute(
+            "INSERT INTO app_messages(order_id, sender_id, body, message_type, source) VALUES(?,?,?,'text','miniapp')",
+            (order_id, user["id"], body),
+        )
+        db.commit()
+        return {"id": cursor.lastrowid, "sender_id": user["id"], "body": body, "source": "miniapp"}
+    finally:
+        db.close()
+
+
+@app.post("/api/orders/{order_id}/actions/{action}")
+async def order_action(
+    order_id: int,
+    action: str,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    db = connect_db()
+    try:
+        order = check_order_access(db, order_id, user)
+        if user["id"] not in (order["buyer_id"], order["seller_id"]):
+            raise HTTPException(403, "Only order participants can change this order.")
+        if action == "ready" and user["id"] == order["seller_id"] and order["status"] == "in_progress":
+            db.execute("UPDATE orders SET status='awaiting_review', updated_at=? WHERE id=?", (int(time.time()), order_id))
+        elif action == "complete" and user["id"] == order["buyer_id"] and order["status"] == "awaiting_review":
+            db.execute("UPDATE orders SET status='completed', updated_at=? WHERE id=?", (int(time.time()), order_id))
+        elif action == "cancel" and order["status"] == "in_progress":
+            db.execute("UPDATE orders SET status='cancelled', updated_at=? WHERE id=?", (int(time.time()), order_id))
+            if order["kind"] == "task":
+                db.execute("UPDATE listings SET status='approved' WHERE id=? AND status='in_progress'", (order["listing_id"],))
+        elif action == "hide" and order["status"] in ("completed", "cancelled"):
+            db.execute("INSERT OR IGNORE INTO hidden_orders(order_id, user_id, hidden_at) VALUES(?,?,?)", (order_id, user["id"], int(time.time())))
+        elif action == "pay-demo":
+            listing = db.execute("SELECT asset, amount_atomic FROM listings WHERE id=?", (order["listing_id"],)).fetchone()
+            try:
+                wallet_for(db).hold_for_order(order_id, order["buyer_id"], order["seller_id"], listing["asset"], from_atomic(listing["asset"], int(listing["amount_atomic"])))
+            except WalletError as exc:
+                db.rollback()
+                raise HTTPException(400, str(exc))
+            db.execute("UPDATE orders SET payment_status='demo_escrow', updated_at=? WHERE id=?", (int(time.time()), order_id))
+        else:
+            raise HTTPException(409, "This action is not available for the current order state.")
+        db.commit()
+        return {"status": "ok", "action": action}
+    finally:
+        db.close()
+
+
+@app.get("/api/wallet")
+async def wallet_info(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    db = connect_db()
+    try:
+        ledger = wallet_for(db)
+        result = {}
+        for asset in ("USDT", "TON"):
+            balance = ledger.get_balance(user["id"], asset)
+            result[asset] = {
+                "available_atomic": balance.available,
+                "available": from_atomic(asset, balance.available),
+                "locked": from_atomic(asset, balance.locked),
+                "withdrawal_pending": from_atomic(asset, balance.withdrawal_pending),
+            }
+        txs = ledger.list_user_transactions(user["id"])
+        transactions = [
+            {
+                "id": row["id"], "kind": row["kind"], "reference": row["reference"],
+                "asset": row["asset"], "delta": from_atomic(row["asset"], row["delta_atomic"]),
+                "created_at": row["created_at"], "metadata": row["metadata"],
+            }
+            for row in txs
+        ]
+        return {
+            "mode": "demo",
+            "balances": result,
+            "transactions": transactions,
+            "demo_credit_available": DEMO_WALLET_MODE and user["id"] in ADMIN_IDS,
+            "warning": "Это демонстрационный внутренний баланс. Реальные криптоактивы не принимаются и не хранятся.",
+        }
+    finally:
+        db.close()
+
+
+@app.post("/api/wallet/demo-credit")
+async def demo_credit(
+    payload: DemoCreditRequest,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    if not DEMO_WALLET_MODE or user["id"] not in ADMIN_IDS:
+        raise HTTPException(403, "Demo credits are disabled for this account.")
+    db = connect_db()
+    try:
+        ledger = wallet_for(db)
+        ledger.demo_credit(user["id"], payload.asset, payload.amount)
+        return {"status": "credited_demo_only"}
+    except WalletError as exc:
+        raise HTTPException(400, str(exc))
+    finally:
+        db.close()
+
+
+@app.post("/api/wallet/withdrawals")
+async def create_withdrawal(
+    payload: WithdrawalCreate,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
+    db = connect_db()
+    try:
+        ledger = wallet_for(db)
+        try:
+            withdrawal_id = ledger.request_withdrawal(
+                user["id"], payload.asset, payload.amount, payload.destination
+            )
+        except WalletError as exc:
+            raise HTTPException(400, str(exc))
+        return {
+            "id": withdrawal_id,
+            "status": "pending_review",
+            "message": "Тестовая заявка записана. Реальный перевод не отправляется.",
+        }
+    finally:
+        db.close()
+
+
+@app.get("/api/mod/queue")
+async def moderation_queue(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if not is_mod(user["id"]):
+        raise HTTPException(403, "Moderator access required.")
+    db = connect_db()
+    try:
+        rows = db.execute("SELECT * FROM listings WHERE status='pending' ORDER BY id ASC LIMIT 100").fetchall()
+        return {"items": [listing_dict(row) for row in rows]}
+    finally:
+        db.close()
+
+
+@app.post("/api/mod/listings/{listing_id}/review")
+async def review_listing(
+    listing_id: int,
+    payload: ReviewRequest,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, str]:
+    if not is_mod(user["id"]):
+        raise HTTPException(403, "Moderator access required.")
+    status = {"approve": "approved", "reject": "rejected", "delete": "deleted"}[payload.action]
+    db = connect_db()
+    try:
+        result = db.execute(
+            "UPDATE listings SET status=?, reviewed_by=? WHERE id=? AND status IN ('pending','approved')",
+            (status, user["id"], listing_id),
+        )
+        db.commit()
+        if result.rowcount != 1:
+            raise HTTPException(404, "Listing not found or already processed.")
+        return {"status": status}
+    finally:
+        db.close()
+
+
+@app.get("/api/mod/withdrawals")
+async def moderation_withdrawals(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if not is_mod(user["id"]):
+        raise HTTPException(403, "Moderator access required.")
+    db = connect_db()
+    try:
+        rows = wallet_for(db).list_pending_withdrawals()
+        return {"items": [
+            {
+                "id": row["id"], "user_id": row["user_id"], "asset": row["asset"],
+                "amount": from_atomic(row["asset"], row["amount_atomic"]),
+                "destination": row["destination"], "status": row["status"],
+            }
+            for row in rows
+        ]}
+    finally:
+        db.close()
