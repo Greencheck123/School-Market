@@ -1328,7 +1328,7 @@ async def mod_queue(callback: CallbackQuery) -> None:
         await callback.answer("Нет доступа.", show_alert=True)
         return
     rows = all_rows("SELECT * FROM listings WHERE status='pending' ORDER BY id LIMIT 20")
-    buttons = [[btn(f"#{row['id']} · {row['title'][:24]} · {rubles(row['price_rub'])}", f"mod:open:{row['id']}")] for row in rows]
+    buttons = [[btn(f"#{row['id']} · {row['title'][:24]} · {crypto_money(row['asset'], row['amount_atomic']) if row['amount_atomic'] else 'цена не задана'}", f"mod:open:{row['id']}")] for row in rows]
     buttons.append([btn("⬅️ Панель", "mod:home")])
     text = "⏳ <b>Объявления на проверке</b>" if rows else "✅ Очередь проверки пуста."
     await callback.answer()
