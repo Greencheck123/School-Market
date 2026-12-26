@@ -35,7 +35,7 @@ load_dotenv(dotenv_path=Path(__file__).resolve().with_name(".env"), override=Tru
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DATABASE_PATH = os.getenv("DATABASE_PATH", "schoolmarket.db")
-WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+WEBAPP_URL = os.getenv("WEBAPP_URL", "https://greencheck123.github.io/School-Market").strip().rstrip("/")
 ADMIN_IDS = {
     int(value)
     for value in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",")
