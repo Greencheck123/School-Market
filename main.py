@@ -1168,6 +1168,7 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
             except WalletError as exc:
                 await callback.answer(f"Не удалось вернуть резерв: {esc(exc)}", show_alert=True)
                 return
+            execute("UPDATE orders SET payment_status='demo_refunded' WHERE id=?", (order_id,))
         execute("UPDATE orders SET status='cancelled', updated_at=? WHERE id=? AND status='in_progress'", (now(), order_id))
         if order["kind"] == "task":
             execute("UPDATE listings SET status='approved' WHERE id=? AND status='in_progress'", (order["listing_id"],))
@@ -1194,9 +1195,6 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
         if order["payment_status"] != "demo_escrow":
             await callback.answer("Сначала покупатель должен оплатить заказ из внутреннего баланса (DEMO).", show_alert=True)
             return
-        if uid != order["seller_id"] or order["status"] != "in_progress":
-            await callback.answer("Это действие сейчас недоступно.", show_alert=True)
-            return
         execute("UPDATE orders SET status='awaiting_review', updated_at=? WHERE id=?", (now(), order_id))
         updated = one("SELECT * FROM orders WHERE id=?", (order_id,))
         await callback.answer("Отправлено на подтверждение.")
@@ -1218,7 +1216,7 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
         except WalletError as exc:
             await callback.answer(f"Не удалось распределить резерв: {esc(exc)}", show_alert=True)
             return
-        execute("UPDATE orders SET status='completed', updated_at=? WHERE id=?", (now(), order_id))
+        execute("UPDATE orders SET status='completed', payment_status='demo_settled', updated_at=? WHERE id=?", (now(), order_id))
         if order["kind"] == "task":
             execute("UPDATE listings SET status='completed' WHERE id=?", (order["listing_id"],))
         await callback.answer("Заказ завершён.")
