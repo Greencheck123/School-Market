@@ -440,11 +440,11 @@ def order_keyboard(order: sqlite3.Row, user_id: int) -> InlineKeyboardMarkup:
         if not joined:
             rows.append([btn("🛡 Подключиться как модератор", f"order:join:{order['id']}")])
     if WEBAPP_URL and user_id in (order["buyer_id"], order["seller_id"]):
-        listing = one("SELECT title, price_rub FROM listings WHERE id=?", (order["listing_id"],))
+        listing = one("SELECT title FROM listings WHERE id=?", (order["listing_id"],))
         if listing and WEBAPP_URL.startswith("https://"):
-            query = urlencode({"order_id": order["id"], "amount": listing["price_rub"], "item": listing["title"]})
+            query = urlencode({"order_id": order["id"], "item": listing["title"]})
             rows.append([InlineKeyboardButton(
-                text="💳 Посмотреть оплату (демо)",
+                text="🔗 Подключить Tonkeeper (тест)",
                 web_app=WebAppInfo(url=f"{WEBAPP_URL}/?{query}"),
                 style="primary",
             )])
