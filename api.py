@@ -51,6 +51,9 @@ def connect_db() -> sqlite3.Connection:
 
 
 def migrate_db() -> None:
+    # Create the bot's original tables before applying Mini App migrations.
+    import main as bot_module
+    bot_module.init_db()
     db = connect_db()
     try:
         db.executescript(
