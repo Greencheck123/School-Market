@@ -10,6 +10,7 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlencode
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -26,6 +27,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    WebAppInfo,
 )
 from dotenv import load_dotenv
 
@@ -33,6 +35,7 @@ load_dotenv(dotenv_path=Path(__file__).resolve().with_name(".env"), override=Tru
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DATABASE_PATH = os.getenv("DATABASE_PATH", "schoolmarket.db")
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
 ADMIN_IDS = {
     int(value)
     for value in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",")
@@ -157,6 +160,12 @@ def init_db() -> None:
             source_message_id INTEGER NOT NULL,
             created_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS hidden_orders (
+            order_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            hidden_at INTEGER NOT NULL,
+            PRIMARY KEY(order_id, user_id)
+        );
         CREATE TABLE IF NOT EXISTS bans (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
@@ -211,33 +220,34 @@ class OrderChat(StatesGroup):
     active = State()
 
 
-def btn(label: str, data: str) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=label, callback_data=data)
+def btn(label: str, data: str, style: str | None = None) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=label, callback_data=data, style=style)
 
 
 def main_keyboard(user_id: int) -> InlineKeyboardMarkup:
     rows = [
-        [btn("🛒 Магазин услуг", "menu:store")],
-        [btn("📋 Биржа заданий", "menu:tasks")],
-        [btn("📦 Мои заказы", "orders:mine"), btn("👤 Профиль", "profile")],
+        [btn("🛒 Магазин услуг", "menu:store", "primary")],
+        [btn("📋 Биржа заданий", "menu:tasks", "success")],
+        [btn("📦 Мои заказы", "orders:mine", "primary"), btn("🗂 Мои объявления", "my:listings", "success")],
+        [btn("👤 Профиль", "profile")],
     ]
     if is_moderator(user_id):
-        rows.append([btn("🛡 Панель модератора", "mod:home")])
+        rows.append([btn("🛡 Панель модератора", "mod:home", "primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def store_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [btn("🛍 Заказать услугу", "browse:service:0")],
-        [btn("➕ Создать услугу", "create:service")],
+        [btn("🛍 Заказать услугу", "browse:service:0", "success")],
+        [btn("➕ Создать услугу", "create:service", "primary")],
         [btn("⬅️ Главное меню", "menu:home")],
     ])
 
 
 def tasks_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [btn("📝 Опубликовать задание", "create:task")],
-        [btn("🔎 Найти задание", "browse:task:0")],
+        [btn("📝 Опубликовать задание", "create:task", "success")],
+        [btn("🔎 Найти задание", "browse:task:0", "primary")],
         [btn("⬅️ Главное меню", "menu:home")],
     ])
 
