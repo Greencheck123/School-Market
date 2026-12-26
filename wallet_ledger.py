@@ -371,13 +371,11 @@ class WalletLedger:
                    e.asset, e.delta_atomic, e.account_code
             FROM wallet_transactions t
             JOIN wallet_entries e ON e.transaction_id=t.id
-            WHERE e.account_code IN (?, ?, ?)
+            WHERE e.account_code=?
             ORDER BY t.id DESC LIMIT ?
             """,
             (
                 self.account(user_id),
-                self.account(user_id, "locked"),
-                self.account(user_id, "withdrawal_pending"),
                 max(1, min(int(limit), 100)),
             ),
         ).fetchall()
