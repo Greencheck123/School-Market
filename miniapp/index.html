@@ -3,223 +3,645 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#111827">
-  <title>SchoolMarket · TON testnet</title>
+  <meta name="theme-color" content="#101827">
+  <title>SchoolMarket</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://unpkg.com/@tonconnect/ui@5.0.0/dist/tonconnect-ui.min.js"></script>
+  <script src="./config.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
     :root {
       color-scheme: dark;
-      --bg: var(--tg-theme-bg-color, #101827);
-      --card: var(--tg-theme-secondary-bg-color, #1d293b);
-      --text: var(--tg-theme-text-color, #f8fafc);
-      --muted: var(--tg-theme-hint-color, #9ca3af);
-      --accent: var(--tg-theme-button-color, #3686f5);
-      --accent-text: var(--tg-theme-button-text-color, #ffffff);
-      --line: rgba(148, 163, 184, .18);
-      --green: #22c55e;
-      --amber: #fbbf24;
+      --bg: var(--tg-theme-bg-color, #0d1422);
+      --panel: var(--tg-theme-secondary-bg-color, #151f31);
+      --panel-2: #1b2940;
+      --text: var(--tg-theme-text-color, #f3f6fb);
+      --muted: var(--tg-theme-hint-color, #8b9bb3);
+      --accent: var(--tg-theme-button-color, #4388f5);
+      --accent-text: var(--tg-theme-button-text-color, #fff);
+      --green: #28c98b;
+      --red: #fb7185;
+      --amber: #f5bd4f;
+      --line: rgba(159, 180, 211, .13);
+      --shadow: 0 15px 44px rgba(0,0,0,.2);
     }
     * { box-sizing: border-box; }
+    html { min-height: 100%; background: var(--bg); }
     body {
-      margin: 0;
-      min-height: 100vh;
-      padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+      margin: 0; min-height: 100vh; color: var(--text);
+      font: 14px/1.5 Manrope, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       background:
-        radial-gradient(circle at 12% 0%, rgba(59,130,246,.22), transparent 34%),
-        radial-gradient(circle at 100% 20%, rgba(34,197,94,.12), transparent 30%),
+        radial-gradient(ellipse at 12% -10%, rgba(56,126,235,.22), transparent 34rem),
+        radial-gradient(ellipse at 100% 30%, rgba(35,192,137,.09), transparent 28rem),
         var(--bg);
-      color: var(--text);
-      font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding-bottom: calc(84px + env(safe-area-inset-bottom));
     }
-    .wrap { max-width: 520px; margin: 0 auto; }
-    .brand { display:flex; align-items:center; gap:11px; margin: 5px 0 25px; }
+    button, input, textarea, select { font: inherit; }
+    button { cursor: pointer; }
+    .app { max-width: 760px; margin: 0 auto; padding: 18px 16px 30px; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:22px; }
+    .brand { display:flex; align-items:center; gap:11px; min-width:0; }
     .logo {
-      display:grid; place-items:center; width:44px; height:44px; border-radius:15px;
-      background:linear-gradient(135deg,#3b82f6,#22c55e); color:white; font-size:22px;
-      box-shadow:0 10px 28px rgba(37,99,235,.25);
+      width:42px; height:42px; border-radius:15px; display:grid; place-items:center;
+      color:#fff; font-size:21px; font-weight:800;
+      background:linear-gradient(140deg,#4388f5,#28c98b);
+      box-shadow:0 10px 24px rgba(45,126,232,.23); flex:none;
     }
-    .brand strong { display:block; font-size:17px; }
-    .brand span { color:var(--muted); font-size:12px; }
-    h1 { margin:0 0 7px; font-size:25px; letter-spacing:-.7px; }
-    .subtitle { margin:0 0 20px; color:var(--muted); }
+    .brand-title { font-weight:800; letter-spacing:-.4px; font-size:16px; }
+    .brand-sub { color:var(--muted); font-size:10px; }
+    .mode-pill { border:1px solid rgba(245,189,79,.24); color:var(--amber); background:rgba(245,189,79,.09); border-radius:999px; padding:6px 9px; font-size:10px; font-weight:800; white-space:nowrap; }
+    .greeting { margin:2px 0 18px; }
+    h1 { margin:0 0 6px; font-size:26px; line-height:1.2; letter-spacing:-1px; }
+    h2 { margin:0 0 12px; font-size:19px; letter-spacing:-.5px; }
+    h3 { margin:0 0 8px; font-size:15px; }
+    p { margin:0; }
+    .muted { color:var(--muted); }
+    .small { font-size:11px; }
+    .hero {
+      border:1px solid rgba(99,154,245,.19); border-radius:24px; padding:19px;
+      background:linear-gradient(135deg,rgba(56,125,236,.18),rgba(40,201,139,.10)),var(--panel);
+      box-shadow:var(--shadow); margin:0 0 20px;
+    }
+    .hero-row { display:flex; justify-content:space-between; gap:14px; align-items:flex-start; }
+    .eyebrow { color:var(--muted); font-size:10px; font-weight:800; letter-spacing:1px; text-transform:uppercase; }
+    .hero h2 { font-size:22px; margin:6px 0 5px; }
+    .hero p { color:var(--muted); font-size:12px; max-width:430px; }
+    .hero-icon { width:46px; height:46px; flex:none; border-radius:16px; display:grid; place-items:center; background:rgba(255,255,255,.07); font-size:23px; }
+    .stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:17px; }
+    .stat { border:1px solid var(--line); background:rgba(8,15,27,.2); padding:12px; border-radius:15px; min-width:0; }
+    .stat b { display:block; font-size:17px; margin-top:4px; overflow-wrap:anywhere; }
+    .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
+    .quick {
+      text-align:left; color:var(--text); border:1px solid var(--line); border-radius:18px;
+      background:var(--panel); padding:15px; min-height:112px; box-shadow:0 8px 25px rgba(0,0,0,.08);
+    }
+    .quick .ico { width:35px; height:35px; display:grid; place-items:center; border-radius:12px; margin-bottom:12px; font-size:18px; background:rgba(67,136,245,.14); }
+    .quick strong { display:block; font-size:13px; }
+    .quick span { color:var(--muted); font-size:10px; display:block; margin-top:3px; }
+    .section-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:23px 0 11px; }
+    .section-head h2 { margin:0; }
+    .link-button { background:transparent; color:var(--accent); border:0; padding:4px; font-size:11px; font-weight:800; }
     .card {
-      background:color-mix(in srgb, var(--card) 92%, transparent);
-      border:1px solid var(--line); border-radius:22px; padding:18px;
-      box-shadow:0 18px 50px rgba(0,0,0,.14); margin-bottom:14px;
+      border:1px solid var(--line); background:var(--panel); border-radius:18px;
+      padding:15px; margin-bottom:10px; box-shadow:0 8px 25px rgba(0,0,0,.07);
     }
-    .eyebrow { color:var(--muted); text-transform:uppercase; font-weight:700; font-size:10px; letter-spacing:1.1px; }
-    .item-title { font-weight:700; font-size:17px; margin:7px 0 3px; overflow-wrap:anywhere; }
-    .order-id { color:var(--muted); font-size:12px; }
-    .pill {
-      display:inline-flex; align-items:center; gap:6px; border-radius:999px;
-      background:rgba(245,158,11,.12); border:1px solid rgba(245,158,11,.3);
-      color:var(--amber); font-size:11px; font-weight:750; padding:5px 9px;
+    .listing-card { cursor:pointer; transition:transform .12s,border-color .12s; }
+    .listing-card:active { transform:scale(.99); }
+    .card-top { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; }
+    .listing-title { font-weight:800; font-size:14px; overflow-wrap:anywhere; }
+    .listing-desc { color:var(--muted); font-size:11px; margin:7px 0 10px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+    .price { font-weight:800; font-size:15px; color:var(--green); white-space:nowrap; }
+    .meta { display:flex; flex-wrap:wrap; gap:7px; color:var(--muted); font-size:10px; }
+    .tag { display:inline-flex; align-items:center; border:1px solid var(--line); border-radius:999px; padding:4px 8px; font-size:10px; color:var(--muted); }
+    .tag.green { color:var(--green); border-color:rgba(40,201,139,.22); background:rgba(40,201,139,.07); }
+    .tag.amber { color:var(--amber); border-color:rgba(245,189,79,.22); background:rgba(245,189,79,.07); }
+    .tabs { display:flex; gap:8px; margin:0 0 14px; }
+    .tab { flex:1; border:1px solid var(--line); background:var(--panel); color:var(--muted); border-radius:13px; padding:10px 8px; font-size:12px; font-weight:800; }
+    .tab.active { border-color:rgba(67,136,245,.45); color:var(--text); background:rgba(67,136,245,.14); }
+    .form-card { padding:16px; }
+    .field { margin:0 0 13px; }
+    .field label { display:block; margin:0 0 6px; color:var(--muted); font-size:11px; font-weight:800; }
+    .field input, .field textarea, .field select {
+      width:100%; min-width:0; border:1px solid var(--line); border-radius:13px;
+      color:var(--text); background:var(--bg); padding:12px 13px; outline:none;
     }
-    .total { display:flex; align-items:end; justify-content:space-between; margin:18px 0 12px; }
-    .total .label { color:var(--muted); font-size:13px; }
-    .total .amount { font-size:28px; font-weight:800; letter-spacing:-1px; }
-    .line { height:1px; background:var(--line); margin:14px 0; }
-    .row { display:flex; justify-content:space-between; gap:12px; margin:9px 0; color:var(--muted); font-size:13px; }
-    .row b { color:var(--text); font-weight:650; text-align:right; }
-    .row .green { color:var(--green); }
-    .section-title { font-weight:750; margin:0 0 12px; }
-    .amount-input {
-      width:100%; border:1px solid var(--line); border-radius:14px; padding:13px 14px;
-      background:var(--bg); color:var(--text); font:inherit; font-size:18px; font-weight:700;
-      outline:none;
+    .field textarea { min-height:110px; resize:vertical; }
+    .field input:focus, .field textarea:focus, .field select:focus { border-color:var(--accent); }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+    .btn { border:0; border-radius:13px; padding:11px 14px; font-weight:800; font-size:12px; }
+    .btn.primary { color:#fff; background:linear-gradient(135deg,#397ef0,#2d69d4); }
+    .btn.success { color:#051d16; background:linear-gradient(135deg,#42dda5,#28bd87); }
+    .btn.danger { color:#fff; background:#d94b67; }
+    .btn.secondary { color:var(--text); border:1px solid var(--line); background:var(--panel-2); }
+    .btn:disabled { opacity:.45; cursor:not-allowed; }
+    .btn.block { width:100%; }
+    .detail-price { font-size:25px; font-weight:800; color:var(--green); margin:4px 0 12px; }
+    .detail-text { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.65; }
+    .balance-card {
+      border-radius:21px; padding:18px; margin-bottom:13px;
+      background:linear-gradient(135deg,rgba(45,115,225,.2),rgba(35,190,135,.13)),var(--panel);
+      border:1px solid rgba(105,158,236,.2);
     }
-    .amount-input:focus { border-color:var(--accent); }
-    .assets { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin:12px 0 16px; }
-    .asset {
-      color:var(--text); text-align:left; background:transparent; border:1px solid var(--line);
-      padding:12px; border-radius:15px; font:inherit; cursor:pointer;
-    }
-    .asset.selected { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
-    .asset strong { display:block; font-size:15px; }
-    .asset small { display:block; color:var(--muted); margin-top:3px; font-size:10px; }
-    .notice {
-      border:1px solid rgba(245,158,11,.3); background:rgba(245,158,11,.09);
-      color:var(--text); padding:13px 14px; border-radius:15px; font-size:12px;
-    }
+    .balance-number { font-size:26px; letter-spacing:-1px; font-weight:800; margin:6px 0 2px; }
+    .balance-grid { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:13px; }
+    .balance-cell { background:rgba(0,0,0,.14); padding:12px; border-radius:14px; }
+    .balance-cell b { display:block; margin-top:5px; font-size:15px; }
+    .wallet-actions { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:14px; }
+    .wallet-action { border:1px solid var(--line); color:var(--text); border-radius:14px; background:var(--panel-2); padding:12px; text-align:center; font-size:12px; font-weight:800; }
+    .notice { border:1px solid rgba(245,189,79,.23); background:rgba(245,189,79,.08); color:var(--text); border-radius:15px; padding:12px; font-size:11px; margin:12px 0; }
     .notice strong { color:var(--amber); }
-    .wallet-card { display:grid; gap:11px; }
-    #ton-connect { min-height:48px; }
-    .wallet-status {
-      padding:12px; border:1px solid var(--line); border-radius:14px;
-      background:var(--bg); color:var(--muted); font-size:12px; overflow-wrap:anywhere;
+    .warning { border-color:rgba(251,113,133,.25); background:rgba(251,113,133,.07); }
+    .chat-box { display:flex; flex-direction:column; gap:8px; margin:10px 0 13px; max-height:52vh; overflow:auto; }
+    .bubble { max-width:88%; padding:10px 12px; border-radius:15px; background:var(--panel-2); border:1px solid var(--line); align-self:flex-start; }
+    .bubble.mine { align-self:flex-end; background:rgba(51,123,225,.18); border-color:rgba(67,136,245,.22); }
+    .bubble .who { color:var(--muted); font-size:9px; font-weight:800; margin-bottom:3px; }
+    .bubble .body { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+    .bubble .time { color:var(--muted); font-size:9px; text-align:right; margin-top:4px; }
+    .chat-compose { display:flex; gap:7px; position:sticky; bottom:75px; background:var(--bg); padding:6px 0; }
+    .chat-compose input { flex:1; min-width:0; border:1px solid var(--line); background:var(--panel); color:var(--text); padding:12px; border-radius:13px; }
+    .empty { border:1px dashed rgba(139,155,179,.27); border-radius:17px; padding:22px; color:var(--muted); text-align:center; font-size:12px; }
+    .bottom-nav {
+      position:fixed; z-index:20; left:0; right:0; bottom:0;
+      padding:8px 8px calc(8px + env(safe-area-inset-bottom));
+      background:color-mix(in srgb,var(--bg) 90%,transparent); backdrop-filter:blur(18px);
+      border-top:1px solid var(--line);
     }
-    .wallet-status.connected { color:var(--green); border-color:rgba(34,197,94,.35); }
-    .primary {
-      width:100%; border:0; border-radius:15px; padding:15px 18px; margin-top:13px;
-      background:var(--accent); color:var(--accent-text); font-size:15px; font-weight:750;
-      cursor:pointer;
+    .nav-inner { max-width:760px; margin:0 auto; display:grid; grid-template-columns:repeat(5,1fr); gap:3px; }
+    .nav-item { border:0; background:transparent; color:var(--muted); border-radius:12px; padding:7px 2px; font-size:9px; font-weight:800; display:grid; gap:3px; justify-items:center; }
+    .nav-item .nav-ico { font-size:17px; line-height:1.1; }
+    .nav-item.active { color:var(--accent); background:rgba(67,136,245,.1); }
+    .toast {
+      position:fixed; z-index:50; left:50%; transform:translateX(-50%) translateY(15px);
+      bottom:calc(87px + env(safe-area-inset-bottom)); width:max-content; max-width:calc(100% - 32px);
+      border:1px solid var(--line); border-radius:13px; padding:11px 14px;
+      color:var(--text); background:#25344c; box-shadow:var(--shadow); font-size:11px;
+      opacity:0; pointer-events:none; transition:.2s;
     }
-    .foot { color:var(--muted); text-align:center; font-size:11px; margin:17px 8px 0; }
-    .small { color:var(--muted); font-size:11px; }
-    a { color:var(--accent); }
+    .toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+    .loader { width:25px; height:25px; border:3px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin .7s linear infinite; margin:20px auto; }
+    @keyframes spin { to { transform:rotate(360deg); } }
+    .ton-row { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+    #ton-connect { min-width:130px; }
+    @media(min-width:620px) {
+      .app { padding:24px 24px 35px; }
+      .grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+      .stats { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    }
   </style>
 </head>
 <body>
-  <main class="wrap">
-    <div class="brand">
-      <div class="logo">S</div>
-      <div><strong>SchoolMarket</strong><span>TON Connect · тестовая сеть</span></div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">S</div>
+        <div><div class="brand-title">SchoolMarket</div><div class="brand-sub">Услуги · задания · сделки</div></div>
+      </div>
+      <span class="mode-pill">TEST WALLET</span>
+    </header>
+    <main id="root"><div class="loader"></div></main>
+  </div>
+  <nav class="bottom-nav">
+    <div class="nav-inner">
+      <button class="nav-item active" data-nav="home"><span class="nav-ico">⌂</span>Главная</button>
+      <button class="nav-item" data-nav="market"><span class="nav-ico">▦</span>Услуги</button>
+      <button class="nav-item" data-nav="tasks"><span class="nav-ico">☷</span>Задания</button>
+      <button class="nav-item" data-nav="orders"><span class="nav-ico">▣</span>Заказы</button>
+      <button class="nav-item" data-nav="wallet"><span class="nav-ico">◇</span>Кошелёк</button>
     </div>
+  </nav>
+  <div class="toast" id="toast"></div>
 
-    <h1>Криптооплата — тест</h1>
-    <p class="subtitle">Подключи Tonkeeper и проверь соединение с TON Testnet.</p>
+<script>
+(function () {
+  "use strict";
 
-    <section class="card">
-      <div class="eyebrow">Информация о заказе</div>
-      <div class="item-title" id="item">Пример заказа</div>
-      <div class="order-id" id="order">Заказ № DEMO</div>
-      <div class="total">
-        <div>
-          <div class="label">Режим</div>
-          <div class="amount">TESTNET</div>
-        </div>
-        <span class="pill">● Без реальных средств</span>
-      </div>
-      <div class="line"></div>
-      <div class="row"><span>Комиссия площадки (пример)</span><b>5%</b></div>
-      <div class="row"><span>Исполнителю (пример)</span><b class="green">95%</b></div>
-      <p class="small">Это только схема распределения. Сумма и комиссия не списываются и не записываются в блокчейн.</p>
-    </section>
+  const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg) { tg.ready(); tg.expand(); }
+  const config = window.SCHOOLMARKET_CONFIG || {};
+  const API = String(config.apiBaseUrl || "").replace(/\/+$/, "");
+  const initData = tg && tg.initData ? tg.initData : "";
+  const root = document.getElementById("root");
+  const toastNode = document.getElementById("toast");
+  const state = {
+    user:null, isModerator:false, view:"home", kind:"service",
+    listings:[], myListings:[], orders:[], wallet:null,
+    listingId:null, orderId:null, messages:[], tonUI:null, poll:null
+  };
 
-    <section class="card">
-      <p class="section-title">Актив для будущей интеграции</p>
-      <div class="assets">
-        <button class="asset selected" data-asset="USDT" type="button">
-          <strong>₮ USDT</strong>
-          <small>Jetton в сети TON</small>
-        </button>
-        <button class="asset" data-asset="GRAM" type="button">
-          <strong>◆ GRAM</strong>
-          <small>Нативная монета TON</small>
-        </button>
-      </div>
-      <div class="notice">
-        <strong>Важно:</strong> выбор актива здесь демонстрационный. Тестовый USDT не подключён, переводы Jetton и GRAM выключены. Не отправляй настоящие токены на тестовые адреса.
-      </div>
-    </section>
-
-    <section class="card wallet-card">
-      <p class="section-title">Подключение Tonkeeper</p>
-      <div id="ton-connect"></div>
-      <div class="wallet-status" id="wallet-status">Кошелёк не подключён. Подключение будет запрошено только к TON Testnet.</div>
-      <div class="notice">
-        <strong>Тестовая сеть TON.</strong> Подключение показывает публичный адрес кошелька, но приложение не получает seed-фразу или приватный ключ и не отправляет транзакции.
-      </div>
-    </section>
-
-    <p class="foot">
-      SchoolMarket · Тест TON Connect · Переводы отключены<br>
-      <a href="https://docs.ton.org/applications/ton-connect/overview" target="_blank" rel="noopener">Документация TON Connect</a>
-    </p>
-  </main>
-
-  <script>
-    (function () {
-      const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-      if (tg) { tg.ready(); tg.expand(); }
-
-      const params = new URLSearchParams(window.location.search);
-      const orderId = params.get("order_id") || "DEMO";
-      const itemName = params.get("item") || "Пример заказа";
-      document.getElementById("item").textContent = itemName;
-      document.getElementById("order").textContent = "Заказ № " + orderId;
-
-      document.querySelectorAll(".asset").forEach(function (button) {
-        button.addEventListener("click", function () {
-          document.querySelectorAll(".asset").forEach(function (item) {
-            item.classList.toggle("selected", item === button);
-          });
-        });
-      });
-
-      const status = document.getElementById("wallet-status");
-      if (!window.TON_CONNECT_UI || !window.TON_CONNECT_UI.TonConnectUI) {
-        status.textContent = "Не удалось загрузить TON Connect UI. Проверь подключение к интернету и обнови страницу.";
-        return;
-      }
-
+  function esc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, ch => ({
+      "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+    }[ch]));
+  }
+  function toast(message) {
+    toastNode.textContent = message;
+    toastNode.classList.add("show");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => toastNode.classList.remove("show"), 2600);
+  }
+  function money(asset, amount) {
+    const n = Number(amount || 0);
+    const max = asset === "TON" ? 9 : 6;
+    return new Intl.NumberFormat("ru-RU", {maximumFractionDigits:max}).format(n) + " " + asset;
+  }
+  function statusLabel(status) {
+    return ({
+      pending:"На проверке", approved:"Опубликовано", in_progress:"В работе",
+      awaiting_review:"На подтверждении", completed:"Завершён", cancelled:"Отменён",
+      rejected:"Отклонено", deleted:"Снято", needs_reprice:"Нужно обновить цену"
+    })[status] || status;
+  }
+  function timeLabel(ts) {
+    try { return new Date(Number(ts) * 1000).toLocaleString("ru-RU", {day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); }
+    catch (_) { return ""; }
+  }
+  async function api(path, options) {
+    if (!API) throw new Error("Сервер Mini App ещё не настроен. Сначала разверни SchoolMarket API.");
+    if (!initData) throw new Error("Открой Mini App из Telegram, чтобы войти в свой аккаунт.");
+    const opts = options || {};
+    const headers = Object.assign({
+      "X-Telegram-Init-Data": initData,
+      "Content-Type":"application/json"
+    }, opts.headers || {});
+    const response = await fetch(API + path, Object.assign({}, opts, {headers}));
+    let data = {};
+    try { data = await response.json(); } catch (_) {}
+    if (!response.ok) throw new Error(data.detail || data.message || ("Ошибка API " + response.status));
+    return data;
+  }
+  function setNav(view) {
+    document.querySelectorAll(".nav-item").forEach(node => node.classList.toggle("active", node.dataset.nav === view));
+  }
+  function setView(view) {
+    clearInterval(state.poll);
+    state.view = view;
+    state.listingId = null;
+    state.orderId = null;
+    setNav(view);
+    render();
+  }
+  function loading() { root.innerHTML = '<div class="loader"></div>'; }
+  function empty(text) { return '<div class="empty">' + esc(text) + '</div>'; }
+  function button(label, action, style) {
+    return '<button class="btn ' + (style || "secondary") + '" data-action="' + esc(action) + '">' + esc(label) + '</button>';
+  }
+  function header(title, subtitle) {
+    return '<div class="greeting"><h1>' + esc(title) + '</h1><p class="muted small">' + esc(subtitle || "") + '</p></div>';
+  }
+  function listingCard(item) {
+    return '<article class="card listing-card" data-open-listing="' + item.id + '">' +
+      '<div class="card-top"><div class="listing-title">' + (item.kind === "task" ? "📋 " : "🛍 ") + esc(item.title) + '</div>' +
+      '<div class="price">' + esc(item.price) + '</div></div>' +
+      '<div class="listing-desc">' + esc(item.description) + '</div>' +
+      '<div class="meta"><span class="tag">' + (item.kind === "task" ? "Задание" : "Услуга") + '</span>' +
+      '<span class="tag">⏱ ' + esc(item.deadline || "Срок не указан") + '</span></div></article>';
+  }
+  function orderCard(order) {
+    return '<article class="card listing-card" data-open-order="' + order.id + '">' +
+      '<div class="card-top"><div><div class="listing-title">Заказ #' + order.id + ' · ' + esc(order.listing ? order.listing.title : "") + '</div>' +
+      '<div class="meta" style="margin-top:7px"><span class="tag">' + esc(statusLabel(order.status)) + '</span>' +
+      '<span class="tag">' + (order.buyer_id === state.user.id ? "Покупатель" : "Исполнитель") + '</span></div></div>' +
+      '<div class="price">' + esc(order.listing ? order.listing.price : "") + '</div></div></article>';
+  }
+  async function render() {
+    loading();
+    try {
+      if (state.view === "home") await renderHome();
+      else if (state.view === "market" || state.view === "tasks") await renderListings(state.view === "market" ? "service" : "task");
+      else if (state.view === "create") renderCreate();
+      else if (state.view === "listing") await renderListingDetail();
+      else if (state.view === "orders") await renderOrders();
+      else if (state.view === "order") await renderOrderDetail();
+      else if (state.view === "wallet") await renderWallet();
+      else if (state.view === "profile") await renderProfile();
+      else if (state.view === "my-listings") await renderMyListings();
+      else if (state.view === "moderation") await renderModeration();
+    } catch (error) {
+      root.innerHTML = header("Не удалось загрузить раздел", "Проверь подключение к серверу.") +
+        '<div class="notice warning">' + esc(error.message) + '</div>' +
+        button("Повторить", "refresh", "primary");
+    }
+  }
+  async function renderHome() {
+    const data = await api("/api/me");
+    state.user = data.user;
+    state.isModerator = data.is_moderator;
+    const orders = await api("/api/orders");
+    state.orders = orders.items || [];
+    const wallet = await api("/api/wallet");
+    state.wallet = wallet;
+    const name = state.user.full_name || (state.user.username ? "@" + state.user.username : "пользователь");
+    root.innerHTML = '<div class="greeting"><h1>Привет, ' + esc(name.split(" ")[0]) + '! 👋</h1>' +
+      '<p class="muted small">Что будем делать сегодня?</p></div>' +
+      '<section class="hero"><div class="hero-row"><div><div class="eyebrow">SchoolMarket · маркетплейс</div>' +
+      '<h2>Поручения и услуги<br>в одном месте</h2><p>Находи исполнителей, публикуй задания и общайся прямо в заказе.</p></div>' +
+      '<div class="hero-icon">✦</div></div>' +
+      '<div class="stats"><div class="stat"><span class="eyebrow">Мои заказы</span><b>' + state.orders.length + '</b></div>' +
+      '<div class="stat"><span class="eyebrow">USDT доступно</span><b>' + esc(wallet.balances.USDT.available) + '</b></div>' +
+      '<div class="stat"><span class="eyebrow">TON доступно</span><b>' + esc(wallet.balances.TON.available) + '</b></div>' +
+      '<div class="stat"><span class="eyebrow">Режим</span><b style="color:var(--amber)">DEMO</b></div></div></section>' +
+      '<div class="grid">' +
+      '<button class="quick" data-nav="market"><div class="ico">🛍</div><strong>Заказать услугу</strong><span>Выбрать исполнителя</span></button>' +
+      '<button class="quick" data-nav="tasks"><div class="ico">📋</div><strong>Найти задание</strong><span>Откликнуться и выполнить</span></button>' +
+      '<button class="quick" data-action="create-service"><div class="ico">＋</div><strong>Создать услугу</strong><span>Разместить предложение</span></button>' +
+      '<button class="quick" data-action="create-task"><div class="ico">✎</div><strong>Опубликовать задание</strong><span>Найти исполнителя</span></button>' +
+      '</div>' +
+      '<div class="section-head"><h2>Последние заказы</h2><button class="link-button" data-nav="orders">Все заказы →</button></div>' +
+      (state.orders.length ? state.orders.slice(0,3).map(orderCard).join("") : empty("Пока нет заказов. Выбери услугу или опубликуй задание.")) +
+      (state.isModerator ? '<div class="section-head"><h2>Модерация</h2></div>' + button("Открыть панель модератора", "moderation", "secondary") : "");
+  }
+  async function renderListings(kind) {
+    state.kind = kind;
+    const data = await api("/api/listings?kind=" + kind);
+    state.listings = data.items || [];
+    root.innerHTML = header(kind === "service" ? "Магазин услуг" : "Биржа заданий",
+      kind === "service" ? "Выбирай услугу и открывай подробности." : "Найди задание и откликнись на него.") +
+      '<div class="tabs"><button class="tab ' + (kind === "service" ? "active" : "") + '" data-nav="market">Услуги</button>' +
+      '<button class="tab ' + (kind === "task" ? "active" : "") + '" data-nav="tasks">Задания</button></div>' +
+      button(kind === "service" ? "＋ Создать услугу" : "＋ Опубликовать задание", kind === "service" ? "create-service" : "create-task", "success block") +
+      '<div class="section-head"><h2>' + (kind === "service" ? "Доступные услуги" : "Открытые задания") + '</h2><span class="tag">' + state.listings.length + '</span></div>' +
+      (state.listings.length ? state.listings.map(listingCard).join("") : empty("Здесь пока нет объявлений. Можешь создать первое!"));
+  }
+  function renderCreate() {
+    const kind = state.kind;
+    root.innerHTML = header(kind === "task" ? "Опубликовать задание" : "Создать услугу",
+      "Заполни карточку. Сначала объявление проверит модератор.") +
+      '<form class="card form-card" id="create-form">' +
+      '<div class="field"><label>Короткое название</label><input name="title" minlength="3" maxlength="60" required placeholder="Например, купить продукты"></div>' +
+      '<div class="field"><label>Подробное описание</label><textarea name="description" minlength="10" maxlength="3000" required placeholder="Опиши, что нужно сделать, условия и детали..."></textarea></div>' +
+      '<div class="field"><label>Валюта</label><select name="asset"><option value="USDT">USDT · TON Jetton</option><option value="TON">TON · нативная монета</option></select></div>' +
+      '<div class="field"><label>Цена</label><input name="amount" required inputmode="decimal" placeholder="Например, 5 или 0.5"></div>' +
+      '<div class="field"><label>Срок выполнения</label><input name="deadline" maxlength="100" placeholder="Сегодня до 18:00"></div>' +
+      '<div class="notice"><strong>DEMO режим.</strong> Цена будет храниться как внутренняя тестовая сумма. Реальные депозиты и переводы отключены.</div>' +
+      '<button class="btn success block" type="submit">Отправить на модерацию</button>' +
+      '</form>' + button("← Назад", kind === "task" ? "tasks" : "market", "secondary");
+  }
+  async function renderListingDetail() {
+    const item = state.listings.find(x => x.id === state.listingId) ||
+      (await api("/api/listings?kind=" + state.kind)).items.find(x => x.id === state.listingId);
+    if (!item) { toast("Объявление больше недоступно."); return setView(state.kind === "task" ? "tasks" : "market"); }
+    root.innerHTML = header(item.kind === "task" ? "Задание" : "Услуга", "Объявление #" + item.id) +
+      '<div class="card"><div class="listing-title">' + esc(item.title) + '</div>' +
+      '<div class="detail-price">' + esc(item.price) + '</div>' +
+      '<div class="meta"><span class="tag">' + (item.kind === "task" ? "Биржа заданий" : "Магазин услуг") + '</span>' +
+      '<span class="tag">⏱ ' + esc(item.deadline || "Срок не указан") + '</span></div>' +
+      '<div class="line"></div><div class="detail-text">' + esc(item.description) + '</div>' +
+      '<div class="notice"><strong>Проверяй условия в чате.</strong> Оплата в этой версии доступна только из тестового внутреннего баланса.</div>' +
+      (item.author_id !== state.user.id ? button(item.kind === "task" ? "🙋 Откликнуться на задание" : "🛒 Заказать услугу", "take-listing", "success block") : "") +
+      '</div>' + button("← Назад", item.kind === "task" ? "tasks" : "market", "secondary");
+  }
+  async function renderOrders() {
+    const data = await api("/api/orders");
+    state.orders = data.items || [];
+    root.innerHTML = header("Мои заказы", "Все твои сделки, чаты и статусы.") +
+      (state.orders.length ? state.orders.map(orderCard).join("") : empty("Заказов пока нет."));
+  }
+  async function renderOrderDetail() {
+    const order = await api("/api/orders/" + state.orderId);
+    const messageData = await api("/api/orders/" + state.orderId + "/messages");
+    state.messages = messageData.items || [];
+    const me = state.user.id;
+    const canReady = me === order.seller_id && order.status === "in_progress" && order.payment_status === "demo_escrow";
+    const canComplete = me === order.buyer_id && order.status === "awaiting_review";
+    const canPay = me === order.buyer_id && order.status === "in_progress" && order.payment_status !== "demo_escrow";
+    root.innerHTML = header("Заказ #" + order.id, statusLabel(order.status)) +
+      '<div class="card"><div class="listing-title">' + esc(order.listing ? order.listing.title : "") + '</div>' +
+      '<div class="detail-price">' + esc(order.listing ? order.listing.price : "") + '</div>' +
+      '<div class="meta"><span class="tag">Покупатель: ' + (me === order.buyer_id ? "ты" : order.buyer_id) + '</span>' +
+      '<span class="tag">Исполнитель: ' + (me === order.seller_id ? "ты" : order.seller_id) + '</span>' +
+      '<span class="tag">' + esc(statusLabel(order.status)) + '</span></div>' +
+      '<div class="notice"><strong>Тестовая сделка.</strong> Баланс — демонстрационный. Настоящие токены не принимаются и не переводятся.</div>' +
+      '<div class="actions">' +
+      (canPay ? button("Оплатить из баланса (DEMO)", "pay-demo", "success") : "") +
+      (canReady ? button("Отправить на подтверждение", "ready", "success") : "") +
+      (canComplete ? button("Подтвердить выполнение", "complete", "success") : "") +
+      (["in_progress","awaiting_review"].includes(order.status) ? button("Отменить заказ", "cancel", "danger") : "") +
+      (["completed","cancelled"].includes(order.status) ? button("Скрыть из моих заказов", "hide", "secondary") : "") +
+      '</div></div>' +
+      '<div class="section-head"><h2>Чат заказа</h2><span class="tag">Общий с Telegram</span></div>' +
+      '<div class="chat-box" id="chat-box">' + (state.messages.length ? state.messages.map(m => {
+        const mine = m.sender_id === me;
+        return '<div class="bubble ' + (mine ? "mine" : "") + '"><div class="who">' +
+          (mine ? "Ты" : "Участник " + m.sender_id) + (m.source === "telegram" ? " · Telegram" : " · Mini App") +
+          '</div><div class="body">' + esc(m.body) + '</div><div class="time">' + timeLabel(m.created_at) + '</div></div>';
+      }).join("") : empty("Пока нет сообщений. Начни переписку.")) + '</div>' +
+      '<form class="chat-compose" id="chat-form"><input name="body" maxlength="4000" required placeholder="Написать сообщение...">' +
+      '<button class="btn primary" type="submit">➤</button></form>' +
+      button("← К моим заказам", "orders", "secondary");
+    state.poll = setInterval(async () => {
+      if (state.view !== "order" || !state.orderId) return;
       try {
-        const connector = new window.TON_CONNECT_UI.TonConnectUI({
+        const fresh = await api("/api/orders/" + state.orderId + "/messages");
+        if (fresh.items.length !== state.messages.length) {
+          state.messages = fresh.items;
+          const scrollY = window.scrollY;
+          await renderOrderDetail();
+          window.scrollTo(0, scrollY);
+        }
+      } catch (_) {}
+    }, 3500);
+  }
+  async function renderWallet() {
+    const wallet = await api("/api/wallet");
+    state.wallet = wallet;
+    const usdt = wallet.balances.USDT, ton = wallet.balances.TON;
+    root.innerHTML = header("Кошелёк", "Внутренний баланс SchoolMarket.") +
+      '<section class="balance-card"><div class="eyebrow">Доступно для тестовых операций</div>' +
+      '<div class="balance-number">' + esc(usdt.available) + ' USDT</div>' +
+      '<div class="muted small">и ' + esc(ton.available) + ' TON</div>' +
+      '<div class="balance-grid"><div class="balance-cell"><span class="muted small">USDT в резервах</span><b>' + esc(usdt.locked) + '</b></div>' +
+      '<div class="balance-cell"><span class="muted small">TON в резервах</span><b>' + esc(ton.locked) + '</b></div>' +
+      '<div class="balance-cell"><span class="muted small">USDT на выводе</span><b>' + esc(usdt.withdrawal_pending) + '</b></div>' +
+      '<div class="balance-cell"><span class="muted small">TON на выводе</span><b>' + esc(ton.withdrawal_pending) + '</b></div></div>' +
+      '<div class="wallet-actions">' +
+      (wallet.demo_credit_available ? '<button class="wallet-action" data-action="demo-credit">＋ Тестовое пополнение</button>' : '<div class="wallet-action">Пополнение отключено</div>') +
+      '<button class="wallet-action" data-action="withdraw">↗ Запросить вывод</button></div></section>' +
+      '<section class="card"><div class="ton-row"><div><h3>TON Connect</h3><div class="muted small">Подключение кошелька · только Testnet</div></div><div id="ton-connect"></div></div>' +
+      '<div class="notice"><strong>Важно:</strong> подключение показывает адрес кошелька. Оно не пополняет внутренний баланс и не отправляет транзакции.</div></section>' +
+      '<div class="section-head"><h2>История операций</h2></div>' +
+      (wallet.transactions.length ? wallet.transactions.map(tx => {
+        const delta = Number(tx.delta);
+        return '<div class="card"><div class="card-top"><div><div class="listing-title">' + esc(tx.kind.replaceAll("_"," ")) + '</div>' +
+          '<div class="muted small">' + esc(tx.reference) + ' · ' + timeLabel(tx.created_at) + '</div></div>' +
+          '<div class="price" style="color:' + (delta >= 0 ? "var(--green)" : "var(--red)") + '">' +
+          (delta > 0 ? "+" : "") + esc(tx.delta) + " " + esc(tx.asset) + '</div></div></div>';
+      }).join("") : empty("Операций пока нет.")) +
+      '<div class="notice warning">' + esc(wallet.warning) + '</div>' +
+      '<div id="withdraw-form-container"></div>';
+    initTonConnect();
+  }
+  function initTonConnect() {
+    const mount = document.getElementById("ton-connect");
+    if (!mount || !window.TON_CONNECT_UI || !window.TON_CONNECT_UI.TonConnectUI) return;
+    try {
+      if (!state.tonUI) {
+        state.tonUI = new window.TON_CONNECT_UI.TonConnectUI({
           manifestUrl: "https://greencheck123.github.io/School-Market/tonconnect-manifest.json",
           buttonRootId: "ton-connect"
         });
-
-        connector.setConnectionNetwork("-3");
-        connector.uiOptions = {
-          language: "ru",
-          uiPreferences: { theme: "DARK" }
-        };
-
-        connector.onStatusChange(function (wallet) {
-          if (!wallet) {
-            status.classList.remove("connected");
-            status.textContent = "Кошелёк не подключён. Подключение будет запрошено только к TON Testnet.";
-            return;
-          }
-          const address = wallet.account && wallet.account.address ? wallet.account.address : "Адрес недоступен";
-          const chain = wallet.account && wallet.account.chain ? wallet.account.chain : "неизвестна";
-          const isTestnet = chain === "-3";
-          status.classList.toggle("connected", isTestnet);
-          status.textContent = (isTestnet ? "Подключён к TON Testnet: " : "Подключена другая сеть: ")
-            + address + " · chain " + chain;
-          if (!isTestnet) {
-            status.textContent += " · Платёжные действия недоступны.";
-          }
-          if (tg && tg.HapticFeedback) {
-            tg.HapticFeedback.notificationOccurred(isTestnet ? "success" : "warning");
-          }
-        });
-      } catch (error) {
-        console.error("TON Connect initialization error:", error);
-        status.textContent = "Ошибка запуска TON Connect. Проверь manifest и перезагрузи Mini App.";
+        if (typeof state.tonUI.setConnectionNetwork === "function") state.tonUI.setConnectionNetwork("-3");
+        state.tonUI.uiOptions = {language:"ru",uiPreferences:{theme:"DARK"}};
+      } else {
+        state.tonUI.setOptions({buttonRootId:"ton-connect"});
       }
-    })();
-  </script>
+    } catch (err) {
+      console.warn("TON Connect init failed", err);
+    }
+  }
+  async function renderMyListings() {
+    const data = await api("/api/my-listings");
+    state.myListings = data.items || [];
+    root.innerHTML = header("Мои объявления", "Управляй своими услугами и заданиями.") +
+      button("＋ Создать услугу", "create-service", "success block") +
+      button("＋ Опубликовать задание", "create-task", "primary block") +
+      '<div class="section-head"><h2>Публикации</h2></div>' +
+      (state.myListings.length ? state.myListings.map(item =>
+        '<div class="card"><div class="card-top"><div><div class="listing-title">' + esc(item.title) + '</div>' +
+        '<div class="meta" style="margin-top:6px"><span class="tag">' + esc(statusLabel(item.status)) + '</span></div></div>' +
+        '<div class="price">' + esc(item.price) + '</div></div>' +
+        (["pending","approved"].includes(item.status) ? '<div class="actions">' + button("Снять объявление", "remove-listing:" + item.id, "danger") + '</div>' : "") +
+        '</div>'
+      ).join("") : empty("У тебя ещё нет объявлений."));
+  }
+  async function renderProfile() {
+    const me = await api("/api/me");
+    state.user = me.user;
+    state.isModerator = me.is_moderator;
+    root.innerHTML = header("Профиль", "Твой аккаунт SchoolMarket.") +
+      '<div class="card"><div class="hero-row"><div><div class="eyebrow">Пользователь Telegram</div>' +
+      '<h2 style="margin-top:7px">' + esc(me.user.full_name || "Пользователь") + '</h2>' +
+      '<div class="muted small">' + (me.user.username ? "@" + esc(me.user.username) : "ID " + esc(me.user.id)) + '</div></div>' +
+      '<div class="hero-icon">👤</div></div>' +
+      '<div class="line"></div><div class="row"><span>Telegram ID</span><b>' + esc(me.user.id) + '</b></div>' +
+      '<div class="row"><span>Роль</span><b>' + (me.is_moderator ? "Модератор" : "Пользователь") + '</b></div>' +
+      '<div class="row"><span>Комиссия площадки</span><b>5% (DEMO)</b></div></div>' +
+      button("Мои объявления", "my-listings", "secondary block") +
+      (me.is_moderator ? button("Панель модератора", "moderation", "primary block") : "");
+  }
+  async function renderModeration() {
+    const data = await api("/api/mod/queue");
+    root.innerHTML = header("Модерация", "Проверь новые объявления до публикации.") +
+      (data.items.length ? data.items.map(item =>
+        '<div class="card"><div class="card-top"><div class="listing-title">' + esc(item.title) + '</div><span class="price">' + esc(item.price) + '</span></div>' +
+        '<p class="listing-desc" style="-webkit-line-clamp:unset">' + esc(item.description) + '</p>' +
+        '<div class="meta"><span class="tag">' + esc(item.kind) + '</span><span class="tag">Автор ' + item.author_id + '</span></div>' +
+        '<div class="actions">' + button("Одобрить", "review:approve:" + item.id, "success") +
+        button("Отклонить", "review:reject:" + item.id, "danger") +
+        button("Удалить", "review:delete:" + item.id, "secondary") + '</div></div>'
+      ).join("") : empty("Очередь объявлений пуста."));
+  }
+  function renderBootError(message) {
+    root.innerHTML = '<section class="hero"><div class="eyebrow">SchoolMarket</div><h2>Добро пожаловать!</h2>' +
+      '<p>Чтобы Mini App и Telegram-бот работали с общими заказами и кошельком, нужен запущенный API-сервер.</p></section>' +
+      '<div class="notice warning">' + esc(message) + '</div>' +
+      '<div class="card"><h3>Что нужно настроить</h3><p class="muted small">Разверни сервис из render.yaml, добавь BOT_TOKEN и ADMIN_IDS в переменные окружения. После запуска API экран автоматически подключится к серверу.</p></div>';
+  }
+
+  root.addEventListener("click", async function (event) {
+    const nav = event.target.closest("[data-nav]");
+    if (nav) { setView(nav.dataset.nav); return; }
+    const openListing = event.target.closest("[data-open-listing]");
+    if (openListing) {
+      state.listingId = Number(openListing.dataset.openListing);
+      state.view = "listing";
+      await render();
+      return;
+    }
+    const openOrder = event.target.closest("[data-open-order]");
+    if (openOrder) {
+      state.orderId = Number(openOrder.dataset.openOrder);
+      state.view = "order";
+      await render();
+      return;
+    }
+    const buttonNode = event.target.closest("[data-action]");
+    if (!buttonNode) return;
+    const action = buttonNode.dataset.action;
+    try {
+      if (action === "refresh") return render();
+      if (action === "create-service" || action === "create-task") {
+        state.kind = action === "create-task" ? "task" : "service";
+        state.view = "create"; return render();
+      }
+      if (action === "take-listing") {
+        const order = await api("/api/orders", {method:"POST",body:JSON.stringify({listing_id:state.listingId})});
+        state.orderId = order.id; state.view = "order"; toast("Заказ создан."); return render();
+      }
+      if (action === "pay-demo" || action === "ready" || action === "complete" || action === "cancel" || action === "hide") {
+        await api("/api/orders/" + state.orderId + "/actions/" + (action === "pay-demo" ? "pay-demo" : action), {method:"POST",body:"{}"});
+        toast("Действие выполнено."); return render();
+      }
+      if (action === "demo-credit") {
+        await api("/api/wallet/demo-credit", {method:"POST",body:JSON.stringify({asset:"USDT",amount:"25"})});
+        await api("/api/wallet/demo-credit", {method:"POST",body:JSON.stringify({asset:"TON",amount:"2"})});
+        toast("Тестовые единицы зачислены."); return renderWallet();
+      }
+      if (action === "withdraw") {
+        document.getElementById("withdraw-form-container").innerHTML =
+          '<div class="card"><h3>Тестовый запрос на вывод</h3><form id="withdraw-form">' +
+          '<div class="field"><label>Актив</label><select name="asset"><option>USDT</option><option>TON</option></select></div>' +
+          '<div class="field"><label>Сумма</label><input name="amount" required inputmode="decimal" placeholder="1.5"></div>' +
+          '<div class="field"><label>TON-адрес</label><input name="destination" required minlength="40" maxlength="128" placeholder="Адрес для демонстрационной заявки"></div>' +
+          '<button class="btn primary block" type="submit">Создать заявку (без отправки)</button></form></div>';
+        return;
+      }
+      if (action.startsWith("remove-listing:")) {
+        const id = action.split(":")[1];
+        await api("/api/listings/" + id + "/remove", {method:"POST",body:"{}"});
+        toast("Объявление снято."); return renderMyListings();
+      }
+      if (action.startsWith("review:")) {
+        const [,decision,id] = action.split(":");
+        await api("/api/mod/listings/" + id + "/review", {method:"POST",body:JSON.stringify({action:decision})});
+        toast("Объявление обработано."); return renderModeration();
+      }
+      if (action === "moderation") { state.view = "moderation"; return render(); }
+      if (["market","tasks","orders","wallet","profile","my-listings"].includes(action)) { setView(action); return; }
+    } catch (error) { toast(error.message); }
+  });
+
+  root.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const form = event.target;
+    try {
+      if (form.id === "create-form") {
+        const data = new FormData(form);
+        await api("/api/listings", {method:"POST",body:JSON.stringify({
+          kind:state.kind,
+          title:String(data.get("title") || ""),
+          description:String(data.get("description") || ""),
+          asset:String(data.get("asset") || "USDT"),
+          amount:String(data.get("amount") || ""),
+          deadline:String(data.get("deadline") || "Не указан")
+        })});
+        toast("Объявление отправлено модераторам.");
+        return setView("my-listings");
+      }
+      if (form.id === "chat-form") {
+        const input = form.elements.body;
+        const body = input.value.trim();
+        if (!body) return;
+        input.value = "";
+        await api("/api/orders/" + state.orderId + "/messages", {method:"POST",body:JSON.stringify({body})});
+        return renderOrderDetail();
+      }
+      if (form.id === "withdraw-form") {
+        const data = new FormData(form);
+        await api("/api/wallet/withdrawals", {method:"POST",body:JSON.stringify({
+          asset:String(data.get("asset")), amount:String(data.get("amount")), destination:String(data.get("destination"))
+        })});
+        toast("Тестовая заявка создана. Перевод не отправлен.");
+        return renderWallet();
+      }
+    } catch (error) { toast(error.message); }
+  });
+
+  async function boot() {
+    if (!API) return renderBootError("API_BASE_URL пока не задан в miniapp/config.js.");
+    if (!initData) return renderBootError("Открой это приложение через кнопку «Открыть Mini App» в Telegram-боте. В обычном браузере вход не работает.");
+    try {
+      const me = await api("/api/me");
+      state.user = me.user;
+      state.isModerator = me.is_moderator;
+      await renderHome();
+    } catch (error) {
+      renderBootError(error.message);
+    }
+  }
+
+  if (tg && tg.BackButton) {
+    tg.BackButton.onClick(function () {
+      if (state.view === "order") setView("orders");
+      else if (state.view === "listing") setView(state.kind === "task" ? "tasks" : "market");
+      else setView("home");
+    });
+    tg.BackButton.show();
+  }
+
+  boot();
+})();
+</script>
 </body>
 </html>
