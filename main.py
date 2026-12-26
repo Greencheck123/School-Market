@@ -5,6 +5,7 @@ import html
 import logging
 import os
 import re
+from pathlib import Path
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -28,7 +29,7 @@ from aiogram.types import (
 )
 from dotenv import load_dotenv
 
-load_dotenv(override=True)
+load_dotenv(dotenv_path=Path(__file__).resolve().with_name(".env"), override=True)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DATABASE_PATH = os.getenv("DATABASE_PATH", "schoolmarket.db")
