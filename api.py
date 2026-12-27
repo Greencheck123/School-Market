@@ -19,6 +19,8 @@ from wallet_ledger import WalletLedger, WalletError, from_atomic, to_atomic
 BASE_DIR = Path(__file__).resolve().parent
 DATABASE_PATH = os.getenv("DATABASE_PATH", str(BASE_DIR / "schoolmarket.db"))
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+PAYMENT_LINK_SECRET = os.getenv("PAYMENT_LINK_SECRET", "").strip()
+PAYMENT_WEBHOOK_SECRET = os.getenv("PAYMENT_WEBHOOK_SECRET", "").strip()
 ADMIN_IDS = {
     int(value)
     for value in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",")
@@ -75,6 +77,15 @@ def migrate_db() -> None:
                 user_id INTEGER NOT NULL,
                 hidden_at INTEGER NOT NULL,
                 PRIMARY KEY(order_id, user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS external_payment_confirmations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER NOT NULL UNIQUE,
+                provider_reference TEXT NOT NULL UNIQUE,
+                asset TEXT NOT NULL CHECK(asset IN ('TON', 'USDT')),
+                amount_atomic INTEGER NOT NULL CHECK(amount_atomic > 0),
+                created_at INTEGER NOT NULL DEFAULT (unixepoch())
             );
             """
         )
@@ -250,9 +261,175 @@ class ReviewRequest(BaseModel):
     action: str = Field(pattern="^(approve|reject|delete)$")
 
 
+class PaymentWebhookConfirm(BaseModel):
+    order_id: int = Field(gt=0)
+    provider_reference: str = Field(min_length=4, max_length=180)
+    asset: str = Field(pattern="^(TON|USDT)$")
+    amount_atomic: int = Field(gt=0)
+    signature: str = Field(min_length=64, max_length=128)
+
+
+def payment_link_signature(order_id: int, buyer_id: int) -> str:
+    if not PAYMENT_LINK_SECRET:
+        raise HTTPException(503, "Payment website link secret is not configured.")
+    message = f"{int(order_id)}:{int(buyer_id)}"
+    return hmac.new(
+        PAYMENT_LINK_SECRET.encode("utf-8"),
+        message.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "mode": "demo-ledger", "network": "TON testnet only"}
+
+
+@app.get("/api/checkout/{order_id}")
+async def checkout_order(
+    order_id: int,
+    buyer_id: int,
+    signature: str,
+) -> dict[str, Any]:
+    expected = payment_link_signature(order_id, buyer_id)
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(403, "Invalid checkout link signature.")
+    db = connect_db()
+    try:
+        row = db.execute(
+            """
+            SELECT o.id AS order_id, o.buyer_id, o.seller_id, o.status,
+                   o.payment_status, l.title, l.description, l.asset, l.amount_atomic
+            FROM orders o JOIN listings l ON l.id=o.listing_id
+            WHERE o.id=? AND o.buyer_id=?
+            """,
+            (order_id, buyer_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Order not found.")
+        if row["status"] != "in_progress":
+            raise HTTPException(409, "Order is not available for payment.")
+        if row["payment_status"] == "paid":
+            return {"status": "already_paid", "order_id": order_id}
+        return {
+            "status": "pending_payment",
+            "order_id": order_id,
+            "buyer_id": row["buyer_id"],
+            "seller_id": row["seller_id"],
+            "title": row["title"],
+            "description": row["description"],
+            "asset": row["asset"],
+            "amount_atomic": int(row["amount_atomic"]),
+            "amount": from_atomic(row["asset"], int(row["amount_atomic"])),
+            "currency": row["asset"],
+            "payment_status": row["payment_status"],
+        }
+    finally:
+        db.close()
+
+
+@app.post("/api/payments/confirm")
+async def confirm_external_payment(payload: PaymentWebhookConfirm) -> dict[str, Any]:
+    """
+    Server-to-server notification only.
+    The payment website must call this only after its payment provider has
+    cryptographically verified the provider webhook and settlement.
+    A browser redirect must never call this endpoint.
+    """
+    if not PAYMENT_WEBHOOK_SECRET:
+        raise HTTPException(503, "Payment confirmation webhook is not configured.")
+    canonical = (
+        f"{payload.order_id}:{payload.provider_reference}:"
+        f"{payload.asset}:{payload.amount_atomic}"
+    )
+    expected = hmac.new(
+        PAYMENT_WEBHOOK_SECRET.encode("utf-8"),
+        canonical.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected, payload.signature):
+        raise HTTPException(403, "Invalid payment webhook signature.")
+
+    db = connect_db()
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            "SELECT * FROM external_payment_confirmations WHERE order_id=? OR provider_reference=?",
+            (payload.order_id, payload.provider_reference),
+        ).fetchone()
+        if existing:
+            if (
+                existing["order_id"] == payload.order_id
+                and existing["provider_reference"] == payload.provider_reference
+                and existing["asset"] == payload.asset
+                and int(existing["amount_atomic"]) == payload.amount_atomic
+            ):
+                db.commit()
+                return {"status": "already_confirmed", "order_id": payload.order_id}
+            db.rollback()
+            raise HTTPException(409, "Duplicate payment reference or order payment.")
+
+        order = db.execute(
+            """
+            SELECT o.*, l.asset AS listing_asset, l.amount_atomic AS listing_amount
+            FROM orders o JOIN listings l ON l.id=o.listing_id
+            WHERE o.id=?
+            """,
+            (payload.order_id,),
+        ).fetchone()
+        if not order:
+            db.rollback()
+            raise HTTPException(404, "Order not found.")
+        if order["status"] != "in_progress" or order["payment_status"] == "paid":
+            db.rollback()
+            raise HTTPException(409, "Order cannot be paid in its current state.")
+        if (
+            order["listing_asset"] != payload.asset
+            or int(order["listing_amount"]) != payload.amount_atomic
+        ):
+            db.rollback()
+            raise HTTPException(400, "Paid amount or asset does not match the order.")
+
+        db.execute(
+            """
+            INSERT INTO external_payment_confirmations(
+                order_id, provider_reference, asset, amount_atomic
+            ) VALUES(?,?,?,?)
+            """,
+            (payload.order_id, payload.provider_reference, payload.asset, payload.amount_atomic),
+        )
+        db.execute(
+            "UPDATE orders SET payment_status='paid', updated_at=? WHERE id=?",
+            (int(time.time()), payload.order_id),
+        )
+        db.commit()
+
+        bot = getattr(app.state, "bot", None)
+        if bot:
+            from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            for recipient in (order["buyer_id"], order["seller_id"]):
+                try:
+                    await bot.send_message(
+                        recipient,
+                        f"✅ Оплата заказа #{payload.order_id} подтверждена платёжным сервером.",
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(
+                                text="Открыть заказ",
+                                callback_data=f"order:view:{payload.order_id}",
+                            )
+                        ]]),
+                    )
+                except Exception:
+                    pass
+        return {"status": "paid", "order_id": payload.order_id}
+    except HTTPException:
+        db.rollback()
+        raise
+    except sqlite3.IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Payment was already recorded.")
+    finally:
+        db.close()
 
 
 @app.get("/api/me")
@@ -431,7 +608,7 @@ async def create_order(payload: OrderCreate, user: dict[str, Any] = Depends(curr
         cursor = db.execute(
             """
             INSERT INTO orders(listing_id, kind, buyer_id, seller_id, status, payment_status, created_at, updated_at)
-            VALUES(?,?,?,?,'in_progress','not_connected',?,?)
+            VALUES(?,?,?,?,'in_progress','pending',?,?)
             """,
             (listing["id"], listing["kind"], buyer_id, seller_id, int(time.time()), int(time.time())),
         )
