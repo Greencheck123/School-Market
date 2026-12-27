@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111a2b">
+  <title>Оплата заказа — SchoolMarket</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0e1625;--panel:#172337;--text:#f4f7fc;--muted:#91a1b9;--blue:#478df4;--green:#32cb91;--amber:#f5bd4f;--red:#fb7185}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0,rgba(71,141,244,.18),transparent 35rem),var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center;padding:20px}
+    main{max-width:570px;width:100%;background:var(--panel);border:1px solid rgba(145,161,185,.2);border-radius:24px;padding:27px;box-shadow:0 25px 80px rgba(0,0,0,.24)}
+    .brand{display:flex;gap:11px;align-items:center;margin-bottom:25px}.logo{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,var(--blue),var(--green));font-size:22px;font-weight:900}
+    h1{font-size:25px;line-height:1.2;letter-spacing:-.7px;margin:0 0 7px}.muted{color:var(--muted)}.small{font-size:12px}
+    .amount{font-size:34px;letter-spacing:-1px;font-weight:850;margin:10px 0;color:var(--green);overflow-wrap:anywhere}
+    .card{background:rgba(5,12,23,.28);border:1px solid rgba(145,161,185,.16);border-radius:17px;padding:17px;margin:18px 0}
+    .line{height:1px;background:rgba(145,161,185,.14);margin:14px 0}.row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px}.row span:first-child{color:var(--muted)}
+    .notice{padding:13px 15px;border-radius:12px;background:rgba(245,189,79,.08);border:1px solid rgba(245,189,79,.2);font-size:12px;margin:15px 0}
+    .error{background:rgba(251,113,133,.08);border-color:rgba(251,113,133,.2)}.loading{padding:30px;text-align:center;color:var(--muted)}
+    .back{display:inline-block;margin-top:12px;color:#9ec5ff;text-decoration:none;font-size:13px}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand"><div class="logo">S</div><div><strong>SchoolMarket</strong><div class="muted small">Защищённое оформление заказа</div></div></div>
+    <div id="content" class="loading">Проверяем ссылку и загружаем заказ…</div>
+  </main>
+<script>
+(async function(){
+  const target=document.getElementById("content");
+  const params=new URLSearchParams(location.search);
+  const orderId=params.get("order_id");
+  const buyerId=params.get("buyer_id");
+  const signature=params.get("signature");
+  function escapeHtml(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+  function fail(text){target.innerHTML='<div class="notice error">'+escapeHtml(text)+'</div><a class="back" href="/">← На главную</a>';}
+  if(!orderId||!buyerId||!signature){fail("Ссылка на оплату неполная. Вернись в Telegram и открой заказ ещё раз.");return;}
+  try{
+    const endpoint="/api/checkout/"+encodeURIComponent(orderId)+"?buyer_id="+encodeURIComponent(buyerId)+"&signature="+encodeURIComponent(signature);
+    const response=await fetch(endpoint,{headers:{"Accept":"application/json"},cache:"no-store"});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok){fail(data.detail||"Не удалось подтвердить заказ.");return;}
+    if(data.status==="already_paid"){fail("Этот заказ уже оплачен. Вернись в Telegram и обнови карточку заказа.");return;}
+    target.innerHTML=
+      '<span class="muted small">ЗАКАЗ #'+escapeHtml(data.order_id)+'</span>'+
+      '<h1>'+escapeHtml(data.title)+'</h1>'+
+      '<div class="amount">'+escapeHtml(data.amount)+' '+escapeHtml(data.asset)+'</div>'+
+      '<section class="card">'+
+        '<div class="row"><span>Номер заказа</span><strong>#'+escapeHtml(data.order_id)+'</strong></div>'+
+        '<div class="row"><span>Покупатель</span><strong>'+escapeHtml(data.buyer_id)+'</strong></div>'+
+        '<div class="row"><span>Исполнитель</span><strong>'+escapeHtml(data.seller_id)+'</strong></div>'+
+        '<div class="line"></div>'+
+        '<div class="muted small">'+escapeHtml(data.description||"")+'</div>'+
+      '</section>'+
+      '<div class="notice"><strong>Платёжный провайдер ещё не подключён.</strong><br>Эта страница проверила номер заказа, подпись и сумму, но пока не принимает платежи. Не переводи средства вручную. После выбора платёжного сервиса мы добавим на эту страницу его защищённую форму.</div>'+
+      '<a class="back" href="/">← На главную SchoolMarket</a>';
+  }catch(error){
+    fail("Не удалось связаться с сервером SchoolMarket. Проверь подключение и повтори позже.");
+  }
+})();
+</script>
+</body>
+</html>
