@@ -8,7 +8,8 @@ services:
     environment:
       DATABASE_PATH: /data/schoolmarket.db
       PORT: "8000"
-      APP_ORIGIN: ${APP_ORIGIN:-https://${DOMAIN}}
+      APP_ORIGIN: https://${DOMAIN}
+      PAYMENT_SITE_URL: https://${DOMAIN}/checkout
       DEMO_WALLET_MODE: "1"
     volumes:
       - ./data:/data
@@ -37,7 +38,7 @@ services:
       - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./miniapp:/srv/miniapp:ro
+      - ./website:/srv/website:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
