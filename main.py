@@ -26,6 +26,7 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    MenuButtonWebApp,
     Message,
     WebAppInfo,
 )
@@ -267,9 +268,14 @@ def main_keyboard(user_id: int) -> InlineKeyboardMarkup:
         [btn("📋 Биржа заданий", "menu:tasks", "success")],
         [btn("📦 Мои заказы", "orders:mine", "primary"), btn("🗂 Мои объявления", "my:listings", "success")],
         [btn("💎 Кошелёк", "wallet:home", "primary")],
-        [btn("🌐 Открыть Mini App", "menu:open_app", "success")],
         [btn("👤 Профиль", "profile")],
     ]
+    if WEBAPP_URL.startswith("https://"):
+        rows.insert(4, [InlineKeyboardButton(
+            text="🌐 Открыть SchoolMarket",
+            web_app=WebAppInfo(url=WEBAPP_URL),
+            style="success",
+        )])
     if is_moderator(user_id):
         rows.append([btn("🛡 Панель модератора", "mod:home", "primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -1289,7 +1295,7 @@ async def relay_order_message(message: Message, state: FSMContext, bot: Bot) -> 
     if not body:
         body = "[Фото/видео/файл — открой переписку в Telegram]"
     message_type = "text" if message.text or message.caption else "attachment"
-    db_execute(
+    execute(
         "INSERT INTO app_messages(order_id, sender_id, body, message_type, source) VALUES(?,?,?,?, 'telegram')",
         (order_id, uid, body[:4000], message_type),
     )
@@ -1650,6 +1656,13 @@ async def main() -> None:
         BotCommand(command="stopchat", description="Выйти из чата заказа"),
         BotCommand(command="admin", description="Панель модератора"),
     ])
+    if WEBAPP_URL.startswith("https://"):
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(
+                text="SchoolMarket",
+                web_app=WebAppInfo(url=WEBAPP_URL),
+            )
+        )
     asyncio.create_task(ban_worker(bot))
     logger.info("SchoolMarket started. Moderators configured: %s", len(MODERATOR_IDS))
     try:
