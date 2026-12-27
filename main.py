@@ -268,7 +268,6 @@ def main_keyboard(user_id: int) -> InlineKeyboardMarkup:
         [btn("🛒 Магазин услуг", "menu:store", "primary")],
         [btn("📋 Биржа заданий", "menu:tasks", "success")],
         [btn("📦 Мои заказы", "orders:mine", "primary"), btn("🗂 Мои объявления", "my:listings", "success")],
-        [btn("💎 Кошелёк", "wallet:home", "primary")],
         [btn("👤 Профиль", "profile")],
     ]
     if is_moderator(user_id):
@@ -493,7 +492,7 @@ def order_keyboard(order: sqlite3.Row, user_id: int) -> InlineKeyboardMarkup:
             rows.append([InlineKeyboardButton(text="💳 Перейти на сайт для оплаты", url=checkout_url, style="success")])
         else:
             rows.append([btn("💳 Оплата на сайте ещё не настроена", "payment:unconfigured")])
-    if user_id == order["seller_id"] and order["status"] == "in_progress":
+    if user_id == order["seller_id"] and order["status"] == "in_progress" and order["payment_status"] == "paid":
         rows.append([btn("✅ Отправить на подтверждение", f"order:ready:{order['id']}", "success")])
     if user_id == order["buyer_id"] and order["status"] == "awaiting_review":
         rows.append([btn("✅ Подтвердить выполнение", f"order:complete:{order['id']}", "success")])
@@ -1061,6 +1060,14 @@ async def wallet_withdraw_destination(message: Message, state: FSMContext) -> No
     )
 
 
+@router.callback_query(F.data == "payment:unconfigured")
+async def payment_unconfigured(callback: CallbackQuery) -> None:
+    await callback.answer(
+        "Сайт оплаты ещё не подключён. Администратор должен указать PAYMENT_SITE_URL и PAYMENT_LINK_SECRET на сервере.",
+        show_alert=True,
+    )
+
+
 @router.callback_query(F.data == "profile")
 async def profile(callback: CallbackQuery) -> None:
     uid = callback.from_user.id
@@ -1138,6 +1145,22 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
     elif action == "cancel":
         if not participant or order["status"] not in ("in_progress", "awaiting_review"):
             await callback.answer("Этот заказ нельзя отменить на текущем этапе.", show_alert=True)
+            return
+        if order["payment_status"] == "paid":
+            execute(
+                "UPDATE orders SET status='disputed', payment_status='refund_requested', updated_at=? WHERE id=?",
+                (now(), order_id),
+            )
+            audit(uid, "request_external_payment_refund", "order", order_id)
+            await callback.answer("Запрос на отмену и возврат отправлен модераторам.")
+            await notify_mods(
+                bot,
+                f"⚖️ <b>Запрос на отмену оплаченного заказа #{order_id}</b>\n"
+                f"Инициатор: {user_name(uid)}\n"
+                "Проверь платёжный сайт и оформи возврат через его кабинет.",
+            )
+            updated_order = one("SELECT * FROM orders WHERE id=?", (order_id,))
+            await safe_edit(callback, order_text(updated_order), order_keyboard(updated_order, uid))
             return
         hold = one("SELECT status FROM wallet_order_holds WHERE order_id=?", (order_id,))
         if hold and hold["status"] == "held":
