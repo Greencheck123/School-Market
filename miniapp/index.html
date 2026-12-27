@@ -577,8 +577,8 @@
           toast("API работает: " + (health.status || "ok"));
           return boot();
         } catch (error) {
-          toast("API пока недоступен. Проверь Render и адрес в config.js.");
-          return renderBootError(error.message === "Failed to fetch" ? "Сервер не отвечает по адресу " + API + ". Создай/запусти Render Blueprint и проверь URL." : error.message);
+          toast("API пока недоступен. Проверь VPS, Docker и домен.");
+          return renderBootError(error.message === "Failed to fetch" ? "Сервер не отвечает на этом HTTPS-домене. Проверь docker compose ps, DNS и порты 80/443." : error.message);
         }
       }
       if (action === "create-service" || action === "create-task") {
