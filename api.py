@@ -280,6 +280,25 @@ def payment_link_signature(order_id: int, buyer_id: int) -> str:
     ).hexdigest()
 
 
+def payment_webhook_signature(
+    order_id: int,
+    provider_reference: str,
+    asset: str,
+    amount_atomic: int,
+) -> str:
+    if not PAYMENT_WEBHOOK_SECRET:
+        raise HTTPException(503, "Payment webhook secret is not configured.")
+    canonical = (
+        f"{int(order_id)}:{provider_reference}:"
+        f"{asset.upper()}:{int(amount_atomic)}"
+    )
+    return hmac.new(
+        PAYMENT_WEBHOOK_SECRET.encode("utf-8"),
+        canonical.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "mode": "demo-ledger", "network": "TON testnet only"}
@@ -336,17 +355,12 @@ async def confirm_external_payment(payload: PaymentWebhookConfirm) -> dict[str, 
     cryptographically verified the provider webhook and settlement.
     A browser redirect must never call this endpoint.
     """
-    if not PAYMENT_WEBHOOK_SECRET:
-        raise HTTPException(503, "Payment confirmation webhook is not configured.")
-    canonical = (
-        f"{payload.order_id}:{payload.provider_reference}:"
-        f"{payload.asset}:{payload.amount_atomic}"
+    expected = payment_webhook_signature(
+        payload.order_id,
+        payload.provider_reference,
+        payload.asset,
+        payload.amount_atomic,
     )
-    expected = hmac.new(
-        PAYMENT_WEBHOOK_SECRET.encode("utf-8"),
-        canonical.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
     if not hmac.compare_digest(expected, payload.signature):
         raise HTTPException(403, "Invalid payment webhook signature.")
 
