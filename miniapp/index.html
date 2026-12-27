@@ -238,7 +238,6 @@
     catch (_) { return ""; }
   }
   async function api(path, options) {
-    if (!API) throw new Error("Сервер Mini App ещё не настроен. Сначала разверни SchoolMarket API.");
     if (!initData) throw new Error("Открой Mini App из Telegram, чтобы войти в свой аккаунт.");
     const opts = options || {};
     const headers = Object.assign({
@@ -525,21 +524,21 @@
   function renderBootError(message) {
     const fetchFailed = /failed to fetch|networkerror|load failed/i.test(String(message));
     const explanation = fetchFailed
-      ? "Не удалось связаться с API-сервером. Mini App размещён на GitHub Pages, но отдельный backend ещё не запущен или его адрес отличается от указанного в config.js."
+      ? "Не удалось связаться с API на этом домене. Проверь, что Docker Compose запущен, домен указывает на VPS, а порты 80 и 443 доступны."
       : String(message);
     root.innerHTML =
       '<section class="hero"><div class="eyebrow">SchoolMarket</div><h2>Добро пожаловать!</h2>' +
-      '<p>Интерфейс Mini App доступен. Для общей базы данных, заказов, переписки и баланса нужен работающий API-сервер.</p></section>' +
+      '<p>Интерфейс Mini App доступен. Для общей базы данных, заказов, переписки и баланса открой приложение по HTTPS-домену своего VPS, где запущен единый backend.</p></section>' +
       '<div class="notice warning">' + esc(explanation) + '</div>' +
       '<div class="card"><h3>Адрес API</h3><p class="muted small" style="overflow-wrap:anywhere">' + esc(API || "Не задан") + '</p>' +
-      '<div class="actions"><a class="btn secondary" href="' + esc(API ? API + "/health" : "https://dashboard.render.com/blueprints") + '" target="_blank" rel="noopener">' +
-      (API ? "Проверить /health" : "Открыть Render") + '</a>' +
+      '<div class="actions"><a class="btn secondary" href="' + esc(API ? API + "/health" : "https://github.com/Greencheck123/School-Market#развёртывание-на-собственном-vps") + '" target="_blank" rel="noopener">' +
+      (API ? "Проверить /health" : "Инструкция по запуску") + '</a>' +
       '<button class="btn primary" data-action="check-api">Проверить соединение</button></div></div>' +
       '<div class="card"><h3>Что нужно настроить</h3><ol class="muted small" style="padding-left:18px">' +
-      '<li>Подключить репозиторий School-Market в Render через Blueprint.</li>' +
-      '<li>Добавить секрет BOT_TOKEN и свой Telegram ID в ADMIN_IDS.</li>' +
-      '<li>Дождаться статуса Live и проверить /health.</li>' +
-      '<li>Указать точный HTTPS-адрес созданного сервиса в miniapp/config.js, если Render выдал другой адрес.</li>' +
+      '<li>На VPS настроить домен и установить Docker с Docker Compose.</li>' +
+      '<li>Создать .env с DOMAIN и .env.server с BOT_TOKEN и ADMIN_IDS.</li>' +
+      '<li>Запустить docker compose up -d --build и проверить /health.</li>' +
+      '<li>В BotFather назначить Main Mini App с адресом https://DOMAIN/.</li>' +
       '</ol></div>';
   }
 
@@ -665,7 +664,11 @@
   });
 
   async function boot() {
-    if (!API) return renderBootError("API_BASE_URL пока не задан в miniapp/config.js.");
+    if (!API && window.location.hostname.endsWith("github.io")) {
+      return renderBootError(
+        "Это предварительная версия интерфейса на GitHub Pages. Общая база, заказы, чат и кошелёк заработают после запуска SchoolMarket на твоём HTTPS-сервере. После развёртывания открой Mini App по домену VPS."
+      );
+    }
     if (!initData) return renderBootError("Открой это приложение через кнопку «Открыть Mini App» в Telegram-боте. В обычном браузере вход не работает.");
     try {
       const me = await api("/api/me");
