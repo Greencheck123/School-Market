@@ -70,5 +70,29 @@ class PaymentLinkSignatureTests(unittest.TestCase):
             api.payment_link_signature(42, 123456789)
 
 
+
+class PaymentWebhookSignatureTests(unittest.TestCase):
+    def setUp(self) -> None:
+        api.PAYMENT_WEBHOOK_SECRET = "test-webhook-secret"
+
+    def test_signature_is_deterministic(self) -> None:
+        first = api.payment_webhook_signature(42, "provider-tx-001", "USDT", 5_000_000)
+        second = api.payment_webhook_signature(42, "provider-tx-001", "USDT", 5_000_000)
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 64)
+
+    def test_signature_is_bound_to_transaction_and_amount(self) -> None:
+        original = api.payment_webhook_signature(42, "provider-tx-001", "USDT", 5_000_000)
+        self.assertNotEqual(original, api.payment_webhook_signature(42, "provider-tx-002", "USDT", 5_000_000))
+        self.assertNotEqual(original, api.payment_webhook_signature(42, "provider-tx-001", "TON", 5_000_000))
+        self.assertNotEqual(original, api.payment_webhook_signature(42, "provider-tx-001", "USDT", 6_000_000))
+
+    def test_webhook_signature_requires_a_secret(self) -> None:
+        from fastapi import HTTPException
+        api.PAYMENT_WEBHOOK_SECRET = ""
+        with self.assertRaises(HTTPException):
+            api.payment_webhook_signature(42, "provider-tx-001", "USDT", 5_000_000)
+
+
 if __name__ == "__main__":
     unittest.main()
