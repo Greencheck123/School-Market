@@ -8,8 +8,7 @@ services:
     environment:
       DATABASE_PATH: /data/schoolmarket.db
       PORT: "8000"
-      APP_ORIGIN: https://${DOMAIN}
-      WEBAPP_URL: https://${DOMAIN}/
+      APP_ORIGIN: ${APP_ORIGIN:-https://${DOMAIN}}
       DEMO_WALLET_MODE: "1"
     volumes:
       - ./data:/data
