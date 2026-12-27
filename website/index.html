@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111a2b">
+  <title>SchoolMarket — сайт оплаты</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0e1625;--panel:#172337;--text:#f4f7fc;--muted:#91a1b9;--blue:#478df4;--green:#32cb91}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0,rgba(71,141,244,.18),transparent 35rem),var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center;padding:24px}
+    main{max-width:660px;width:100%;background:var(--panel);border:1px solid rgba(145,161,185,.2);border-radius:24px;padding:32px;box-shadow:0 25px 80px rgba(0,0,0,.24)}
+    .logo{width:50px;height:50px;border-radius:17px;display:grid;place-items:center;background:linear-gradient(135deg,var(--blue),var(--green));font-size:25px;font-weight:900;margin-bottom:22px}
+    h1{font-size:29px;line-height:1.2;letter-spacing:-.8px;margin:0 0 10px}.muted{color:var(--muted)}.chip{display:inline-block;color:#f5bd4f;background:rgba(245,189,79,.1);border:1px solid rgba(245,189,79,.22);border-radius:999px;padding:5px 10px;font-size:11px;font-weight:800}
+    .panel{border:1px solid rgba(145,161,185,.17);background:rgba(6,13,24,.25);border-radius:18px;padding:18px;margin:20px 0}
+    .notice{border-left:3px solid #f5bd4f;padding:12px 14px;background:rgba(245,189,79,.07);border-radius:9px;color:#e8eaf0;font-size:13px;margin-top:18px}
+    a{color:#8fbdff}footer{margin-top:24px;color:var(--muted);font-size:12px}
+    @media(max-width:500px){main{padding:23px}h1{font-size:25px}}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="logo">S</div>
+    <span class="chip">SCHOOLMARKET</span>
+    <h1>Оплата заказа через сайт</h1>
+    <p class="muted">Это обычный сайт SchoolMarket. Mini App для этого шага не нужен: ссылка из Telegram открывается в браузере.</p>
+    <section class="panel">
+      <strong>Как это будет работать</strong>
+      <p class="muted">Здесь будет отображаться заказ и выбранный способ оплаты. После подключения платёжного провайдера здесь появится защищённая форма оплаты, а бот получит подтверждение от сервера платёжной системы.</p>
+    </section>
+    <div class="notice"><strong>Оплата пока не подключена.</strong> Не отправляй TON или USDT вручную и не переводи средства на личные кошельки. Эта страница сейчас ничего не списывает и не принимает.</div>
+    <footer>SchoolMarket · Защищённое оформление заказа появится после подключения и проверки платёжного провайдера.</footer>
+  </main>
+</body>
+</html>
