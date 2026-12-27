@@ -1,0 +1,50 @@
+services:
+  schoolmarket:
+    build: .
+    container_name: schoolmarket
+    restart: unless-stopped
+    env_file:
+      - .env.server
+    environment:
+      DATABASE_PATH: /data/schoolmarket.db
+      PORT: "8000"
+      APP_ORIGIN: https://${DOMAIN}
+      WEBAPP_URL: https://${DOMAIN}/
+      DEMO_WALLET_MODE: "1"
+    volumes:
+      - ./data:/data
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
+      interval: 30s
+      timeout: 8s
+      retries: 5
+      start_period: 35s
+
+  caddy:
+    image: caddy:2
+    container_name: schoolmarket-caddy
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./miniapp:/srv/miniapp:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      schoolmarket:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:
