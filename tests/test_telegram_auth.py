@@ -12,6 +12,7 @@ TOKEN = "schoolmarket-test-token"
 os.environ["BOT_TOKEN"] = TOKEN
 
 import api  # noqa: E402
+import main as telegram_bot  # noqa: E402
 
 
 def make_init_data(auth_date: int | None = None, user_id: int = 123456789) -> str:
@@ -92,6 +93,33 @@ class PaymentWebhookSignatureTests(unittest.TestCase):
         api.PAYMENT_WEBHOOK_SECRET = ""
         with self.assertRaises(HTTPException):
             api.payment_webhook_signature(42, "provider-tx-001", "USDT", 5_000_000)
+
+
+
+class BotCheckoutUrlTests(unittest.TestCase):
+    def setUp(self) -> None:
+        telegram_bot.PAYMENT_SITE_URL = "https://pay.example.com/checkout"
+        telegram_bot.PAYMENT_LINK_SECRET = "shared-link-secret"
+        api.PAYMENT_LINK_SECRET = "shared-link-secret"
+
+    def test_bot_url_matches_api_signature(self) -> None:
+        from urllib.parse import parse_qs, urlsplit
+        url = telegram_bot.build_payment_url({"id": 42, "buyer_id": 123456789})
+        self.assertIsNotNone(url)
+        parsed = urlsplit(url)
+        query = parse_qs(parsed.query)
+        self.assertEqual(parsed.scheme, "https")
+        self.assertEqual(parsed.netloc, "pay.example.com")
+        self.assertEqual(query["order_id"][0], "42")
+        self.assertEqual(query["buyer_id"][0], "123456789")
+        self.assertEqual(
+            query["signature"][0],
+            api.payment_link_signature(42, 123456789),
+        )
+
+    def test_bot_does_not_create_http_checkout_links(self) -> None:
+        telegram_bot.PAYMENT_SITE_URL = "http://pay.example.com/checkout"
+        self.assertIsNone(telegram_bot.build_payment_url({"id": 42, "buyer_id": 123456789}))
 
 
 if __name__ == "__main__":
