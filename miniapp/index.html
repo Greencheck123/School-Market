@@ -523,10 +523,24 @@
       ).join("") : empty("Ожидающих заявок нет."));
   }
   function renderBootError(message) {
-    root.innerHTML = '<section class="hero"><div class="eyebrow">SchoolMarket</div><h2>Добро пожаловать!</h2>' +
-      '<p>Чтобы Mini App и Telegram-бот работали с общими заказами и кошельком, нужен запущенный API-сервер.</p></section>' +
-      '<div class="notice warning">' + esc(message) + '</div>' +
-      '<div class="card"><h3>Что нужно настроить</h3><p class="muted small">Разверни сервис из render.yaml, добавь BOT_TOKEN и ADMIN_IDS в переменные окружения. После запуска API экран автоматически подключится к серверу.</p></div>';
+    const fetchFailed = /failed to fetch|networkerror|load failed/i.test(String(message));
+    const explanation = fetchFailed
+      ? "Не удалось связаться с API-сервером. Mini App размещён на GitHub Pages, но отдельный backend ещё не запущен или его адрес отличается от указанного в config.js."
+      : String(message);
+    root.innerHTML =
+      '<section class="hero"><div class="eyebrow">SchoolMarket</div><h2>Добро пожаловать!</h2>' +
+      '<p>Интерфейс Mini App доступен. Для общей базы данных, заказов, переписки и баланса нужен работающий API-сервер.</p></section>' +
+      '<div class="notice warning">' + esc(explanation) + '</div>' +
+      '<div class="card"><h3>Адрес API</h3><p class="muted small" style="overflow-wrap:anywhere">' + esc(API || "Не задан") + '</p>' +
+      '<div class="actions"><a class="btn secondary" href="' + esc(API ? API + "/health" : "https://dashboard.render.com/blueprints") + '" target="_blank" rel="noopener">' +
+      (API ? "Проверить /health" : "Открыть Render") + '</a>' +
+      '<button class="btn primary" data-action="check-api">Проверить соединение</button></div></div>' +
+      '<div class="card"><h3>Что нужно настроить</h3><ol class="muted small" style="padding-left:18px">' +
+      '<li>Подключить репозиторий School-Market в Render через Blueprint.</li>' +
+      '<li>Добавить секрет BOT_TOKEN и свой Telegram ID в ADMIN_IDS.</li>' +
+      '<li>Дождаться статуса Live и проверить /health.</li>' +
+      '<li>Указать точный HTTPS-адрес созданного сервиса в miniapp/config.js, если Render выдал другой адрес.</li>' +
+      '</ol></div>';
   }
 
   document.querySelector(".bottom-nav").addEventListener("click", function (event) {
@@ -556,6 +570,18 @@
     const action = buttonNode.dataset.action;
     try {
       if (action === "refresh") return render();
+      if (action === "check-api") {
+        try {
+          const response = await fetch(API + "/health", {method:"GET",cache:"no-store"});
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          const health = await response.json();
+          toast("API работает: " + (health.status || "ok"));
+          return boot();
+        } catch (error) {
+          toast("API пока недоступен. Проверь Render и адрес в config.js.");
+          return renderBootError(error.message === "Failed to fetch" ? "Сервер не отвечает по адресу " + API + ". Создай/запусти Render Blueprint и проверь URL." : error.message);
+        }
+      }
       if (action === "create-service" || action === "create-task") {
         state.kind = action === "create-task" ? "task" : "service";
         state.view = "create"; return render();
