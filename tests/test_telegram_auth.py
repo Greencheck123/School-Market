@@ -14,6 +14,9 @@ os.environ["BOT_TOKEN"] = TOKEN
 import api  # noqa: E402
 import main as telegram_bot  # noqa: E402
 
+# Another test module may have imported api before the BOT_TOKEN fixture was set.
+api.BOT_TOKEN = TOKEN
+
 
 def make_init_data(auth_date: int | None = None, user_id: int = 123456789) -> str:
     values = {
