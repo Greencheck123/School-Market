@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import hmac
 import logging
 import os
 import re
@@ -10,7 +11,7 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -26,9 +27,8 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    MenuButtonWebApp,
+    MenuButtonDefault,
     Message,
-    WebAppInfo,
 )
 from dotenv import load_dotenv
 
@@ -38,7 +38,8 @@ load_dotenv(dotenv_path=Path(__file__).resolve().with_name(".env"), override=Tru
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DATABASE_PATH = os.getenv("DATABASE_PATH", "schoolmarket.db")
-WEBAPP_URL = (os.getenv("WEBAPP_URL") or "https://greencheck123.github.io/School-Market").strip().rstrip("/")
+PAYMENT_SITE_URL = os.getenv("PAYMENT_SITE_URL", "").strip()
+PAYMENT_LINK_SECRET = os.getenv("PAYMENT_LINK_SECRET", "").strip()
 ADMIN_IDS = {
     int(value)
     for value in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",")
@@ -270,12 +271,6 @@ def main_keyboard(user_id: int) -> InlineKeyboardMarkup:
         [btn("💎 Кошелёк", "wallet:home", "primary")],
         [btn("👤 Профиль", "profile")],
     ]
-    if WEBAPP_URL.startswith("https://"):
-        rows.insert(4, [InlineKeyboardButton(
-            text="🌐 Открыть SchoolMarket",
-            web_app=WebAppInfo(url=WEBAPP_URL),
-            style="success",
-        )])
     if is_moderator(user_id):
         rows.append([btn("🛡 Панель модератора", "mod:home", "primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -469,10 +464,35 @@ def listing_keyboard(listing: sqlite3.Row, viewer_id: int) -> InlineKeyboardMark
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def build_payment_url(order: sqlite3.Row) -> str | None:
+    if not PAYMENT_SITE_URL or not PAYMENT_LINK_SECRET:
+        return None
+    parts = urlsplit(PAYMENT_SITE_URL)
+    if parts.scheme != "https" or not parts.netloc:
+        return None
+    payload = f"{int(order['id'])}:{int(order['buyer_id'])}"
+    signature = hmac.new(
+        PAYMENT_LINK_SECRET.encode("utf-8"),
+        payload.encode("utf-8"),
+        digestmod="sha256",
+    ).hexdigest()
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query.update({
+        "order_id": str(order["id"]),
+        "buyer_id": str(order["buyer_id"]),
+        "signature": signature,
+    })
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
 def order_keyboard(order: sqlite3.Row, user_id: int) -> InlineKeyboardMarkup:
     rows = [[btn("💬 Открыть чат заказа", f"order:chat:{order['id']}", "primary")]]
-    if user_id == order["buyer_id"] and order["status"] == "in_progress" and order["payment_status"] != "demo_escrow":
-        rows.append([btn("💸 Оплатить из кошелька (DEMO)", f"order:pay_demo:{order['id']}", "success")])
+    if user_id == order["buyer_id"] and order["status"] == "in_progress" and order["payment_status"] not in {"paid", "demo_escrow"}:
+        checkout_url = build_payment_url(order)
+        if checkout_url:
+            rows.append([InlineKeyboardButton(text="💳 Перейти на сайт для оплаты", url=checkout_url, style="success")])
+        else:
+            rows.append([btn("💳 Оплата на сайте ещё не настроена", "payment:unconfigured")])
     if user_id == order["seller_id"] and order["status"] == "in_progress":
         rows.append([btn("✅ Отправить на подтверждение", f"order:ready:{order['id']}", "success")])
     if user_id == order["buyer_id"] and order["status"] == "awaiting_review":
@@ -487,15 +507,6 @@ def order_keyboard(order: sqlite3.Row, user_id: int) -> InlineKeyboardMarkup:
         joined = one("SELECT 1 FROM order_moderators WHERE order_id=? AND user_id=?", (order["id"], user_id))
         if not joined:
             rows.append([btn("🛡 Подключиться как модератор", f"order:join:{order['id']}")])
-    if WEBAPP_URL and user_id in (order["buyer_id"], order["seller_id"]):
-        listing = one("SELECT title FROM listings WHERE id=?", (order["listing_id"],))
-        if listing and WEBAPP_URL.startswith("https://"):
-            query = urlencode({"order_id": order["id"], "item": listing["title"]})
-            rows.append([InlineKeyboardButton(
-                text="🔗 Подключить Tonkeeper (тест)",
-                web_app=WebAppInfo(url=f"{WEBAPP_URL}/?{query}"),
-                style="primary",
-            )])
     rows.append([btn("⬅️ Мои заказы", "orders:mine")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -514,8 +525,8 @@ def order_text(order: sqlite3.Row) -> str:
         f"<b>Покупатель:</b> {user_name(order['buyer_id'])}\n"
         f"<b>Исполнитель:</b> {user_name(order['seller_id'])}\n"
         f"<b>Объявление:</b> #{order['listing_id']}\n\n"
-        f"Оплата: {'тестовый баланс зарезервирован' if order['payment_status'] == 'demo_escrow' else 'не произведена'}.\n"
-        "Внутренние балансы сейчас демонстрационные: реальные криптоактивы не принимаются и не переводятся."
+        f"Оплата: {'подтверждена платёжным сайтом' if order['payment_status'] == 'paid' else 'ожидает подтверждения платёжным сайтом' if order['payment_status'] == 'pending' else 'не произведена'}.\n"
+        "После перехода на сайт вернись в бот: статус оплаты обновится после подтверждения сервером платёжного провайдера."
     )
 
 
@@ -712,20 +723,6 @@ async def unban_command(message: Message, bot: Bot) -> None:
         await bot.send_message(target_id, "✅ Блокировка снята. Доступ к SchoolMarket восстановлен.")
     except (TelegramBadRequest, TelegramForbiddenError):
         pass
-
-
-@router.callback_query(F.data == "menu:open_app")
-async def open_mini_app(callback: CallbackQuery) -> None:
-    if not WEBAPP_URL.startswith("https://"):
-        await callback.answer("Mini App URL не настроен.", show_alert=True)
-        return
-    await callback.answer()
-    await callback.message.answer(
-        "🌐 <b>SchoolMarket Mini App</b>",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Открыть полное приложение", web_app=WebAppInfo(url=WEBAPP_URL), style="primary")
-        ]]),
-    )
 
 
 @router.callback_query(F.data == "menu:home")
@@ -1134,35 +1131,10 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
                 continue
         await callback.message.answer(order_text(order), reply_markup=order_keyboard(order, uid))
     elif action == "pay_demo":
-        if uid != order["buyer_id"] or order["status"] != "in_progress":
-            await callback.answer("Оплатить этот заказ сейчас нельзя.", show_alert=True)
-            return
-        if order["payment_status"] == "demo_escrow":
-            await callback.answer("Средства уже зарезервированы.", show_alert=True)
-            return
-        listing = one("SELECT asset, amount_atomic FROM listings WHERE id=?", (order["listing_id"],))
-        try:
-            WalletLedger(db).hold_for_order(
-                order_id, order["buyer_id"], order["seller_id"],
-                listing["asset"], from_atomic(listing["asset"], int(listing["amount_atomic"]))
-            )
-        except WalletError as exc:
-            await callback.answer(str(exc), show_alert=True)
-            return
-        execute("UPDATE orders SET payment_status='demo_escrow', updated_at=? WHERE id=?", (now(), order_id))
-        updated_order = one("SELECT * FROM orders WHERE id=?", (order_id,))
-        await callback.answer("Тестовая сумма зарезервирована.")
-        await safe_edit(
-            callback,
-            order_text(updated_order) + "\n\n✅ Тестовая оплата зарезервирована во внутреннем балансе.",
-            order_keyboard(updated_order, uid),
+        await callback.answer(
+            "Оплата через внутренний баланс отключена. Используй ссылку на платёжный сайт в карточке заказа.",
+            show_alert=True,
         )
-        for person_id in (order["buyer_id"], order["seller_id"]):
-            if person_id != uid:
-                try:
-                    await bot.send_message(person_id, f"💳 Заказ #{order_id}: тестовый баланс зарезервирован. Реальных средств нет.")
-                except (TelegramBadRequest, TelegramForbiddenError):
-                    pass
     elif action == "cancel":
         if not participant or order["status"] not in ("in_progress", "awaiting_review"):
             await callback.answer("Этот заказ нельзя отменить на текущем этапе.", show_alert=True)
@@ -1198,8 +1170,8 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
         if uid != order["seller_id"] or order["status"] != "in_progress":
             await callback.answer("Это действие сейчас недоступно.", show_alert=True)
             return
-        if order["payment_status"] != "demo_escrow":
-            await callback.answer("Сначала покупатель должен оплатить заказ из внутреннего баланса (DEMO).", show_alert=True)
+        if order["payment_status"] != "paid":
+            await callback.answer("Сайт ещё не подтвердил оплату этого заказа.", show_alert=True)
             return
         execute("UPDATE orders SET status='awaiting_review', updated_at=? WHERE id=?", (now(), order_id))
         updated = one("SELECT * FROM orders WHERE id=?", (order_id,))
@@ -1217,12 +1189,10 @@ async def order_callback(callback: CallbackQuery, state: FSMContext, bot: Bot) -
         if uid != order["buyer_id"] or order["status"] != "awaiting_review":
             await callback.answer("Сначала исполнитель должен отправить результат.", show_alert=True)
             return
-        try:
-            WalletLedger(db).settle_order(order_id)
-        except WalletError as exc:
-            await callback.answer(f"Не удалось распределить резерв: {esc(exc)}", show_alert=True)
+        if order["payment_status"] != "paid":
+            await callback.answer("Сайт ещё не подтвердил оплату заказа.", show_alert=True)
             return
-        execute("UPDATE orders SET status='completed', payment_status='demo_settled', updated_at=? WHERE id=?", (now(), order_id))
+        execute("UPDATE orders SET status='completed', updated_at=? WHERE id=?", (now(), order_id))
         if order["kind"] == "task":
             execute("UPDATE listings SET status='completed' WHERE id=?", (order["listing_id"],))
         await callback.answer("Заказ завершён.")
@@ -1656,13 +1626,7 @@ async def main() -> None:
         BotCommand(command="stopchat", description="Выйти из чата заказа"),
         BotCommand(command="admin", description="Панель модератора"),
     ])
-    if WEBAPP_URL.startswith("https://"):
-        await bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(
-                text="SchoolMarket",
-                web_app=WebAppInfo(url=WEBAPP_URL),
-            )
-        )
+    await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
     asyncio.create_task(ban_worker(bot))
     logger.info("SchoolMarket started. Moderators configured: %s", len(MODERATOR_IDS))
     try:
