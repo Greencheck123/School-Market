@@ -10,7 +10,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
+from aiogram.types import BotCommand, MenuButtonDefault
 
 import main as telegram_bot
 from api import app
@@ -42,13 +42,7 @@ async def start_telegram_bot() -> None:
         BotCommand(command="stopchat", description="Выйти из чата заказа"),
         BotCommand(command="admin", description="Панель модератора"),
     ])
-    if telegram_bot.WEBAPP_URL.startswith("https://"):
-        await bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(
-                text="SchoolMarket",
-                web_app=WebAppInfo(url=telegram_bot.WEBAPP_URL),
-            )
-        )
+    await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
     app.state.bot = bot
     polling_task = asyncio.create_task(dispatcher.start_polling(bot), name="telegram-polling")
     ban_task = asyncio.create_task(telegram_bot.ban_worker(bot), name="ban-worker")
