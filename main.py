@@ -447,7 +447,7 @@ def listing_text(listing: sqlite3.Row) -> str:
         f"<b>Тип:</b> {kind}\n"
         f"<b>Срок:</b> {esc(listing['deadline'])}\n\n"
         f"<b>Описание:</b>\n{esc(listing['description'])}\n\n"
-        "⚠️ Внутренний кошелёк сейчас работает только в демонстрационном режиме. Реальные криптопереводы отключены."
+        "💳 Для оплаты заказа открой сайт по кнопке в карточке заказа. Статус оплаты обновится только после серверного подтверждения."
     )
 
 
@@ -584,15 +584,15 @@ async def create_order(callback: CallbackQuery, listing_id: int) -> None:
     cursor = execute(
         """
         INSERT INTO orders(listing_id, kind, buyer_id, seller_id, status, payment_status, created_at, updated_at)
-        VALUES(?, ?, ?, ?, 'in_progress', 'not_connected', ?, ?)
+        VALUES(?, ?, ?, ?, 'in_progress', 'pending', ?, ?)
         """,
         (listing_id, listing["kind"], buyer_id, seller_id, now(), now()),
     )
     order_id = cursor.lastrowid
     order = one("SELECT * FROM orders WHERE id=?", (order_id,))
     await callback.message.answer(
-        f"✅ <b>Создан тестовый заказ #{order_id}</b>\n\n"
-        "Открой чат, чтобы согласовать детали. Реальная оплата не подключена — не отправляй деньги через этот бот.",
+        f"✅ <b>Создан заказ #{order_id}</b>\n\n"
+        "Открой чат, чтобы согласовать детали. Для оплаты используй кнопку перехода на сайт в карточке заказа. Статус изменится после подтверждения платёжным сервером.",
         reply_markup=order_keyboard(order, uid),
     )
     other_id = seller_id if uid == buyer_id else buyer_id
