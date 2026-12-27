@@ -1,4 +1,5 @@
 window.SCHOOLMARKET_CONFIG = {
-  apiBaseUrl: "https://schoolmarket-api.onrender.com",
+  // Empty means same-origin API. VPS deployment serves the Mini App and API on one HTTPS domain.
+  apiBaseUrl: "",
   demoMode: true
 };
