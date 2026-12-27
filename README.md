@@ -161,19 +161,93 @@ TON Connect в Mini App принудительно использует TON Test
 
 Официально: [Telegram — запуск из меню бота и Main Mini App](https://core.telegram.org/bots/webapps).
 
-## Развёртывание общего backend на Render
+## Развёртывание на собственном VPS
 
-В репозитории есть `render.yaml`. Он описывает один Web Service, который запускает `service.py`, использует постоянный диск для SQLite и публикует API.
+В репозитории есть Docker-конфигурация. Один VPS будет одновременно:
+- отдавать Mini App по HTTPS;
+- запускать FastAPI;
+- запускать Telegram-бота;
+- хранить SQLite на диске сервера.
 
-1. Создай аккаунт на Render и выбери **New → Blueprint**.
-2. Подключи репозиторий `Greencheck123/School-Market`.
-3. Render прочитает `render.yaml`. Для этого blueprint нужен тариф, поддерживающий persistent disk.
-4. При настройке добавь секрет `BOT_TOKEN` от @BotFather и `ADMIN_IDS` — свой Telegram ID. Не публикуй их в GitHub.
-5. Дождись, пока сервис станет Live. Проверь адрес `https://schoolmarket-api.onrender.com/health`: он должен вернуть JSON со статусом `ok`.
-6. В `miniapp/config.js` задан этот адрес API. Если Render выдал другой домен, замени `apiBaseUrl` на точный HTTPS URL сервиса и сохрани коммит.
-7. В Telegram-боте открой `/start` и нажми **Открыть Mini App**.
+Благодаря этому Mini App и API будут на одном домене. В `miniapp/config.js` задан пустой `apiBaseUrl`: это означает same-origin API, а не внешний сервис. GitHub Pages остаётся только превью интерфейса; основное приложение после развёртывания открывается по домену VPS.
 
-Для Render переменные `DATABASE_PATH`, `APP_ORIGIN` и `DEMO_WALLET_MODE` уже описаны в blueprint. SQLite хранится на постоянном диске, а bot polling и API запускаются вместе.
+### Что нужно заранее
+
+- Linux VPS (например, Ubuntu/Debian) с публичным IPv4-адресом.
+- Домен или поддомен, чья DNS A-запись указывает на IPv4 VPS.
+- Открытые входящие порты TCP 80 и 443.
+- Docker Engine и Docker Compose plugin.
+- Токен бота и числовой Telegram ID администратора.
+
+Официальная установка Docker: https://docs.docker.com/engine/install/
+
+### Запуск
+
+1. Создай DNS A-запись, например `market.example.com → IP_ТВОЕГО_VPS`. Дождись обновления DNS. Не добавляй AAAA-запись, пока IPv6 на сервере действительно не настроен.
+2. Подключись к VPS по SSH и установи Docker Engine с Compose plugin по официальной инструкции выше.
+3. Склонируй репозиторий:
+
+   ```bash
+   git clone https://github.com/Greencheck123/School-Market.git
+   cd School-Market
+   ```
+
+4. Создай файл `.env` для Compose и укажи домен:
+
+   ```bash
+   printf 'DOMAIN=market.example.com\n' > .env
+   ```
+
+5. Создай файл с секретами из шаблона:
+
+   ```bash
+   cp .env.server.example .env.server
+   nano .env.server
+   ```
+
+   Укажи `BOT_TOKEN` и свой Telegram ID в `ADMIN_IDS`. Не присылай токен в чат, не сохраняй его в GitHub и не публикуй `.env.server`.
+
+6. Подготовь постоянную папку базы данных и права для контейнера:
+
+   ```bash
+   mkdir -p data
+   sudo chown 10001:10001 data
+   chmod 700 data
+   ```
+
+7. Запусти весь проект:
+
+   ```bash
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs -f schoolmarket
+   ```
+
+   Caddy автоматически запросит TLS-сертификат и будет обслуживать Mini App по HTTPS. Первый запуск сертификата может занять некоторое время.
+
+8. Открой `https://market.example.com/health`. Должен появиться JSON со статусом `ok`. Главная страница Mini App открывается по `https://market.example.com/`.
+
+9. В @BotFather назначь Main Mini App с URL `https://market.example.com/`:
+   `/mybots → SchoolMarket → Bot Settings → Configure Mini App → Configure Main Mini App`.
+
+После перезапуска бота кнопка `SchoolMarket` появится также в меню рядом с полем ввода чата, а `/start` покажет кнопку открытия приложения.
+
+### Обновление проекта
+
+В папке проекта на VPS:
+
+```bash
+git pull
+docker compose up -d --build
+docker compose logs -f schoolmarket
+```
+
+### Безопасность
+
+- Сохраняй `.env` и `.env.server` только на VPS. Они добавлены в `.gitignore`.
+- Не открывай наружу порт 8000: он должен быть доступен только внутри Docker-сети. Наружу нужны 80 и 443.
+- Делай резервные копии `data/schoolmarket.db`.
+- Пока кошелёк работает только в DEMO. Реальные депозиты, хранение и выплаты не включены.
 
 ## Автоматические проверки
 
