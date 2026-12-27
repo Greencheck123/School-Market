@@ -47,5 +47,28 @@ class TelegramInitDataTests(unittest.TestCase):
             api.validate_init_data(make_init_data(auth_date=old))
 
 
+
+class PaymentLinkSignatureTests(unittest.TestCase):
+    def setUp(self) -> None:
+        api.PAYMENT_LINK_SECRET = "test-payment-link-secret"
+
+    def test_payment_link_signature_is_deterministic(self) -> None:
+        first = api.payment_link_signature(42, 123456789)
+        second = api.payment_link_signature(42, 123456789)
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 64)
+
+    def test_payment_link_signature_is_bound_to_buyer_and_order(self) -> None:
+        first = api.payment_link_signature(42, 123456789)
+        self.assertNotEqual(first, api.payment_link_signature(43, 123456789))
+        self.assertNotEqual(first, api.payment_link_signature(42, 987654321))
+
+    def test_payment_link_requires_a_configured_secret(self) -> None:
+        from fastapi import HTTPException
+        api.PAYMENT_LINK_SECRET = ""
+        with self.assertRaises(HTTPException):
+            api.payment_link_signature(42, 123456789)
+
+
 if __name__ == "__main__":
     unittest.main()
