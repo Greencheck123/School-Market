@@ -151,6 +151,16 @@ TON Connect в Mini App принудительно использует TON Test
 
 Локальный API по умолчанию слушает порт 8000, но GitHub Pages не сможет обратиться к локальному компьютеру без публичного HTTPS URL и корректного CORS. Для реального совместного тестирования используй серверное развёртывание ниже.
 
+## Кнопка запуска Mini App в Telegram
+
+Кнопка в чате бота и кнопка **Launch app** в профиле — это две отдельные настройки:
+
+1. После запуска `service.py` бот автоматически устанавливает кнопку `SchoolMarket` возле поля ввода для всех пользователей. В `main.py` и `service.py` также есть отдельная кнопка **Открыть SchoolMarket** в ответе на `/start`.
+2. Чтобы показать **Launch app / Open App** прямо в профиле бота, открой @BotFather → `/mybots` → выбери бота → **Bot Settings → Configure Mini App → Enable/Configure Main Mini App** и укажи URL `https://greencheck123.github.io/School-Market/`. Это действие в BotFather выполняется один раз вручную владельцем бота.
+3. Обычное текстовое описание профиля не является кнопкой. Main Mini App нужно отдельно назначить через BotFather.
+
+Официально: [Telegram — запуск из меню бота и Main Mini App](https://core.telegram.org/bots/webapps).
+
 ## Развёртывание общего backend на Render
 
 В репозитории есть `render.yaml`. Он описывает один Web Service, который запускает `service.py`, использует постоянный диск для SQLite и публикует API.
